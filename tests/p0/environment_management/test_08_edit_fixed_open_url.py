@@ -6,8 +6,10 @@ from pathlib import Path
 from core.assertions import assert_equal, assert_true
 from core.cdp_driver import CDPDriver
 from core.config import load_config, timeout_seconds
+from core.kernel_cdp_session import close_kernel_browser
 from core.kernel_process import (
     close_kernel_target_by_url,
+    list_kernel_targets,
     resolve_kernel_runtime,
     wait_kernel_target_url,
 )
@@ -50,6 +52,7 @@ class TestEditFixedOpenUrl(unittest.TestCase):
         fixed_url_set = False
         environment_opened = False
         kernel_pid = 0
+        kernel_cdp_port = 0
 
         try:
             environment_page.open_list()
@@ -86,6 +89,7 @@ class TestEditFixedOpenUrl(unittest.TestCase):
                 probe_timeout_seconds=kernel_cdp_probe_timeout,
                 http_timeout_seconds=http_probe_timeout,
             )
+            kernel_cdp_port = kernel_runtime.cdp_port
             assert_true(
                 wait_kernel_target_url(
                     kernel_runtime.cdp_port,
@@ -120,10 +124,12 @@ class TestEditFixedOpenUrl(unittest.TestCase):
                 environment_name,
                 timeout_seconds=environment_close_timeout,
                 kernel_pid=kernel_pid,
+                kernel_cdp_port=kernel_cdp_port,
                 kernel_process_timeout=kernel_process_timeout,
             )
             environment_opened = False
             kernel_pid = 0
+            kernel_cdp_port = 0
 
             environment_page.edit_environment_fixed_open_url(environment_name, "")
             fixed_url_set = False
@@ -147,27 +153,40 @@ class TestEditFixedOpenUrl(unittest.TestCase):
                 probe_timeout_seconds=kernel_cdp_probe_timeout,
                 http_timeout_seconds=http_probe_timeout,
             )
-            assert_true(
-                wait_kernel_target_url(
-                    kernel_runtime.cdp_port,
-                    url_keyword,
-                    expected_present=False,
-                    timeout_seconds=12,
-                    http_timeout_seconds=http_probe_timeout,
-                    stable_absence_seconds=5,
-                ),
-                f"fixed URL tab should not open after clearing config: keyword={url_keyword}",
+            kernel_cdp_port = kernel_runtime.cdp_port
+            cleared_url_absent = wait_kernel_target_url(
+                kernel_runtime.cdp_port,
+                url_keyword,
+                expected_present=False,
+                timeout_seconds=12,
+                http_timeout_seconds=http_probe_timeout,
+                stable_absence_seconds=5,
             )
+            if not cleared_url_absent:
+                actual_urls = [
+                    target.url
+                    for target in list_kernel_targets(
+                        kernel_runtime.cdp_port,
+                        timeout_seconds=http_probe_timeout,
+                    )
+                    if target.url
+                ]
+                assert_true(
+                    False,
+                    f"fixed URL tab should not open after clearing config: keyword={url_keyword}, actual_urls={actual_urls}",
+                )
 
             self._close_environment_if_open(
                 environment_page,
                 environment_name,
                 timeout_seconds=environment_close_timeout,
                 kernel_pid=kernel_pid,
+                kernel_cdp_port=kernel_cdp_port,
                 kernel_process_timeout=kernel_process_timeout,
             )
             environment_opened = False
             kernel_pid = 0
+            kernel_cdp_port = 0
             assert_equal(
                 environment_page.environment_action_text(environment_name),
                 "打开",
@@ -201,13 +220,22 @@ class TestEditFixedOpenUrl(unittest.TestCase):
         environment_name: str,
         timeout_seconds: int,
         kernel_pid: int = 0,
+        kernel_cdp_port: int = 0,
         kernel_process_timeout: int = 90,
     ) -> None:
         if not environment_page.environment_visible_in_current_list(environment_name):
             return
         if environment_page.environment_action_text(environment_name) != "关闭":
             return
-        environment_page.click_environment_action(environment_name, "关闭")
+        if kernel_pid and kernel_cdp_port:
+            self.logger.info("通过 Browser.close 正常关闭环境: name=%s pid=%s", environment_name, kernel_pid)
+            close_kernel_browser(
+                kernel_cdp_port,
+                timeout_seconds=timeout_seconds,
+                app_cdp_port=int(self.config.get("cdp", {}).get("port", 9222)),
+            )
+        else:
+            environment_page.click_environment_action(environment_name, "关闭")
         if kernel_pid:
             wait_for_pid_stopped(kernel_pid, timeout_seconds=kernel_process_timeout)
         environment_page.wait_environment_action_text(

@@ -2077,6 +2077,27 @@ class EnvironmentPage(BasePage):
         self._confirm_edit_save_message_if_present()
         self._wait_for_overlay_closed()
 
+    @staticmethod
+    def _is_unresolved_group_id(value: str) -> bool:
+        text = str(value or "").strip()
+        return text.isdigit() and len(text) >= 15
+
+    def _wait_edit_environment_groups_ready(self, timeout_seconds: int | None = None) -> list[str]:
+        timeout = timeout_seconds if timeout_seconds is not None else config_timeout_seconds(
+            self.config, "page_seconds", 10
+        )
+        deadline = time.time() + timeout
+        last_groups: list[str] = []
+        while time.time() < deadline:
+            last_groups = self.create_environment_selected_groups()
+            if last_groups and not any(self._is_unresolved_group_id(group) for group in last_groups):
+                return last_groups
+            time.sleep(0.2)
+        raise TimeoutError(
+            "edit environment drawer selected groups were not resolved: "
+            f"actual={last_groups}"
+        )
+
     def edit_environment_groups_by_serial(
         self,
         serial: str,
@@ -2086,7 +2107,7 @@ class EnvironmentPage(BasePage):
         self.click_environment_more_by_serial(serial)
         self.click_visible_dropdown_item("编辑")
         self._wait_edit_environment_drawer_visible()
-        initial_groups = self.create_environment_selected_groups()
+        initial_groups = self._wait_edit_environment_groups_ready()
         self._select_create_environment_groups(add_groups or [])
         self._deselect_create_environment_groups(remove_groups or [])
         final_groups = self.create_environment_selected_groups()
@@ -3086,10 +3107,91 @@ class EnvironmentPage(BasePage):
             time.sleep(0.2)
         raise TimeoutError("more fingerprint settings did not expand")
 
+    @staticmethod
+    def _parse_browser_kernel_label(kernel_label: str) -> dict[str, object]:
+        raw = str(kernel_label or "").strip()
+        lower = raw.lower()
+        version_match = re.search(r"(\d+(?:\.\d+)*)", raw)
+        version = version_match.group(1) if version_match else ""
+
+        if any(token in lower for token in ("firefox", "火狐")):
+            engine = "firefox"
+            button_prefixes = ["Firefox", "火狐"]
+            option_candidates = [raw]
+            display_candidates = [raw]
+            if version:
+                for candidate in (f"Firefox {version}", f"FirefoxBrowser {version}"):
+                    if candidate not in option_candidates:
+                        option_candidates.append(candidate)
+                if f"Firefox {version}" not in display_candidates:
+                    display_candidates.append(f"Firefox {version}")
+        elif any(token in lower for token in ("chrome", "chromium")):
+            engine = "chromium"
+            button_prefixes = ["Chromium", "Chrome"]
+            option_candidates = [raw]
+            display_candidates = [raw]
+            if version:
+                for candidate in (f"ChromeBrowser {version}", f"Chromium {version}"):
+                    if candidate not in option_candidates:
+                        option_candidates.append(candidate)
+                for candidate in (f"Chromium {version}", f"ChromeBrowser {version}"):
+                    if candidate not in display_candidates:
+                        display_candidates.append(candidate)
+        else:
+            engine = ""
+            button_prefixes = [raw] if raw else []
+            option_candidates = [raw] if raw else []
+            display_candidates = [raw] if raw else []
+
+        return {
+            "raw": raw,
+            "engine": engine,
+            "version": version,
+            "button_prefixes": button_prefixes,
+            "option_candidates": option_candidates,
+            "display_candidates": display_candidates,
+        }
+
     def _select_create_environment_kernel(self, kernel_label: str) -> None:
+        if self._browser_kernel_ui_mode() == "dropdown_buttons":
+            self._select_create_environment_kernel_dropdown_button(kernel_label)
+            return
         self.cdp.click_element_by_script(self._browser_kernel_select_script())
         self.cdp.click_element_by_script(self._select_dropdown_option_script(kernel_label))
         self._wait_create_environment_kernel_selected(kernel_label)
+
+    def _select_create_environment_kernel_dropdown_button(self, kernel_label: str) -> None:
+        spec = self._parse_browser_kernel_label(kernel_label)
+        button_prefixes = list(spec["button_prefixes"])
+        option_candidates = list(spec["option_candidates"])
+        version = str(spec["version"] or "")
+
+        if self._is_browser_kernel_selected(kernel_label):
+            self._close_browser_kernel_dropdown_if_open(button_prefixes)
+            return
+
+        if not self._browser_kernel_engine_button_expanded(button_prefixes):
+            self.cdp.click_element_by_script(self._browser_kernel_engine_button_script(button_prefixes))
+
+        if version:
+            option_script = self._browser_kernel_dropdown_menu_option_script(
+                button_prefixes,
+                option_candidates,
+            )
+            try:
+                self.cdp.click_element_by_script(option_script, timeout=3000)
+            except TimeoutError:
+                self.cdp.click_element_by_script(self._browser_kernel_engine_button_script(button_prefixes))
+                self.cdp.click_element_by_script(option_script, timeout=3000)
+        else:
+            self._close_browser_kernel_dropdown_if_open(button_prefixes)
+
+        self._wait_create_environment_kernel_selected(kernel_label)
+
+    def _close_browser_kernel_dropdown_if_open(self, button_prefixes: list[str]) -> None:
+        if self._browser_kernel_engine_button_expanded(button_prefixes):
+            self.cdp.press("Escape")
+            time.sleep(0.2)
 
     def create_environment_selected_groups(self) -> list[str]:
         value = self.cdp.evaluate(self._create_environment_group_selected_values_script())
@@ -4536,30 +4638,132 @@ class EnvironmentPage(BasePage):
         }
         """.replace("__MORE_FINGERPRINT_LABELS__", repr(list(self.MORE_FINGERPRINT_LABELS)))
 
+    def _browser_kernel_ui_mode(self) -> str:
+        mode = self.cdp.evaluate(
+            """
+            () => {
+                const visible = (el) => {
+                    const rect = el.getBoundingClientRect();
+                    return rect.width > 0 && rect.height > 0;
+                };
+                const drawers = Array.from(document.querySelectorAll(".el-drawer")).filter(visible);
+                for (const drawer of drawers.reverse()) {
+                    const labels = Array.from(drawer.querySelectorAll("label, .el-form-item__label"))
+                        .filter((el) => visible(el) && (el.innerText || el.textContent || "").trim() === "浏览器内核");
+                    for (const label of labels) {
+                        const formItem = label.closest(".el-form-item");
+                        if (!formItem) continue;
+                        const dropdownButtons = Array.from(
+                            formItem.querySelectorAll('.el-dropdown button, button[aria-haspopup="menu"], button[aria-pressed]')
+                        ).filter(visible);
+                        if (dropdownButtons.length > 0) return "dropdown_buttons";
+                        const wrapper = formItem.querySelector(".el-select__wrapper");
+                        if (wrapper && visible(wrapper)) return "select";
+                    }
+                }
+                return "";
+            }
+            """
+        )
+        return str(mode or "").strip()
+
     def _browser_kernel_select_visible(self) -> bool:
+        return bool(self._browser_kernel_ui_mode())
+
+    def _browser_kernel_engine_button_script(self, button_prefixes: list[str]) -> str:
+        return f"""
+        () => {{
+            const prefixes = {button_prefixes!r}.map((item) => String(item || "").trim().toLowerCase()).filter(Boolean);
+            const visible = (el) => {{
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            }};
+            const clean = (value) => String(value || "").trim().toLowerCase();
+            const drawers = Array.from(document.querySelectorAll(".el-drawer")).filter(visible);
+            for (const drawer of drawers.reverse()) {{
+                const labels = Array.from(drawer.querySelectorAll("label, .el-form-item__label"))
+                    .filter((el) => visible(el) && (el.innerText || el.textContent || "").trim() === "浏览器内核");
+                for (const label of labels) {{
+                    const formItem = label.closest(".el-form-item");
+                    if (!formItem) continue;
+                    const buttons = Array.from(
+                        formItem.querySelectorAll('.el-dropdown button, button[aria-haspopup="menu"], button[aria-pressed]')
+                    ).filter((el) => visible(el) && !el.disabled);
+                    for (const prefix of prefixes) {{
+                        const exact = buttons.find((btn) => clean(btn.innerText || btn.textContent).startsWith(prefix));
+                        if (exact) return exact;
+                    }}
+                    for (const prefix of prefixes) {{
+                        const partial = buttons.find((btn) => clean(btn.innerText || btn.textContent).includes(prefix));
+                        if (partial) return partial;
+                    }}
+                }}
+            }}
+            return null;
+        }}
+        """
+
+    def _browser_kernel_engine_button_expanded(self, button_prefixes: list[str]) -> bool:
         return bool(
             self.cdp.evaluate(
-                """
-                () => {
-                    const visible = (el) => {
-                        const rect = el.getBoundingClientRect();
-                        return rect.width > 0 && rect.height > 0;
-                    };
-                    const drawers = Array.from(document.querySelectorAll(".el-drawer")).filter(visible);
-                    for (const drawer of drawers.reverse()) {
-                        const labels = Array.from(drawer.querySelectorAll("label, .el-form-item__label"))
-                            .filter((el) => visible(el) && (el.innerText || el.textContent || "").trim() === "浏览器内核");
-                        for (const label of labels) {
-                            const formItem = label.closest(".el-form-item");
-                            const wrapper = formItem?.querySelector(".el-select__wrapper");
-                            if (wrapper && visible(wrapper)) return true;
-                        }
-                    }
-                    return false;
-                }
+                f"""
+                () => {{
+                    const finder = {self._browser_kernel_engine_button_script(button_prefixes)};
+                    const button = finder();
+                    if (!button) return false;
+                    return button.getAttribute("aria-expanded") === "true";
+                }}
                 """
             )
         )
+
+    def _browser_kernel_dropdown_menu_option_script(
+        self,
+        button_prefixes: list[str],
+        option_candidates: list[str],
+    ) -> str:
+        return f"""
+        () => {{
+            const candidates = {option_candidates!r}.map((item) => String(item || "").trim()).filter(Boolean);
+            const lowerCandidates = candidates.map((item) => item.toLowerCase());
+            const visible = (el) => {{
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== "none"
+                    && style.visibility !== "hidden"
+                    && rect.width > 0
+                    && rect.height > 0;
+            }};
+            const clean = (value) => String(value || "").trim();
+            const finder = {self._browser_kernel_engine_button_script(button_prefixes)};
+            const button = finder();
+            const menus = [];
+            const controlledId = button?.getAttribute("aria-controls") || "";
+            if (controlledId) {{
+                const controlled = document.getElementById(controlledId);
+                if (controlled && visible(controlled)) menus.push(controlled);
+            }}
+            const visiblePoppers = Array.from(document.querySelectorAll(".el-dropdown__popper, .el-popper"))
+                .filter(visible)
+                .reverse();
+            for (const popper of visiblePoppers) {{
+                if (!menus.includes(popper)) menus.push(popper);
+            }}
+            for (const menu of menus) {{
+                const items = Array.from(menu.querySelectorAll('.el-dropdown-menu__item, [role="menuitem"]'))
+                    .filter((el) => visible(el) && el.getAttribute("aria-disabled") !== "true");
+                for (const candidate of lowerCandidates) {{
+                    const exact = items.find((item) => clean(item.innerText || item.textContent).toLowerCase() === candidate);
+                    if (exact) return exact;
+                }}
+                for (const candidate of lowerCandidates) {{
+                    const partial = items.find((item) => clean(item.innerText || item.textContent).toLowerCase().includes(candidate));
+                    if (partial) return partial;
+                }}
+            }}
+            return null;
+        }}
+        """
 
     def _browser_kernel_select_script(self) -> str:
         return """
@@ -5401,31 +5605,56 @@ class EnvironmentPage(BasePage):
         }}
         """
 
-    def _wait_create_environment_kernel_selected(self, kernel_label: str) -> None:
-        deadline = time.time() + config_timeout_seconds(self.config, "page_seconds", 10)
-        while time.time() < deadline:
-            selected = self.cdp.evaluate(
+    def _is_browser_kernel_selected(self, kernel_label: str) -> bool:
+        spec = self._parse_browser_kernel_label(kernel_label)
+        display_candidates = list(spec["display_candidates"])
+        button_prefixes = list(spec["button_prefixes"])
+        version = str(spec["version"] or "")
+        return bool(
+            self.cdp.evaluate(
                 f"""
                 () => {{
-                    const expectedText = {kernel_label!r};
+                    const displayCandidates = {display_candidates!r}.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+                    const buttonPrefixes = {button_prefixes!r}.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+                    const hasVersion = {"true" if version else "false"};
                     const visible = (el) => {{
                         const rect = el.getBoundingClientRect();
                         return rect.width > 0 && rect.height > 0;
                     }};
+                    const clean = (value) => String(value || "").trim().toLowerCase();
                     const drawers = Array.from(document.querySelectorAll(".el-drawer")).filter(visible);
                     for (const drawer of drawers.reverse()) {{
                         const labels = Array.from(drawer.querySelectorAll("label, .el-form-item__label"))
                             .filter((el) => visible(el) && (el.innerText || el.textContent || "").trim() === "浏览器内核");
                         for (const label of labels) {{
                             const formItem = label.closest(".el-form-item");
-                            if (formItem && (formItem.innerText || "").includes(expectedText)) return true;
+                            if (!formItem) continue;
+                            const dropdownButtons = Array.from(
+                                formItem.querySelectorAll('.el-dropdown button, button[aria-haspopup="menu"], button[aria-pressed]')
+                            ).filter(visible);
+                            if (dropdownButtons.length > 0) {{
+                                const activeButton = dropdownButtons.find((btn) => btn.getAttribute("aria-pressed") === "true");
+                                if (!activeButton) return false;
+                                const activeText = clean(activeButton.innerText || activeButton.textContent);
+                                if (hasVersion) {{
+                                    return displayCandidates.some((c) => activeText === c || activeText.includes(c));
+                                }}
+                                return buttonPrefixes.some((p) => activeText.startsWith(p));
+                            }}
+                            const itemText = clean(formItem.innerText || formItem.textContent);
+                            if (displayCandidates.some((c) => itemText.includes(c))) return true;
                         }}
                     }}
                     return false;
                 }}
                 """
             )
-            if selected:
+        )
+
+    def _wait_create_environment_kernel_selected(self, kernel_label: str) -> None:
+        deadline = time.time() + config_timeout_seconds(self.config, "page_seconds", 10)
+        while time.time() < deadline:
+            if self._is_browser_kernel_selected(kernel_label):
                 return
             time.sleep(0.3)
         raise TimeoutError(f"create environment kernel was not selected: {kernel_label}")

@@ -171,8 +171,16 @@ def test_package_missing_fields(settings: Mapping[str, Any], platform_name: str)
     return missing
 
 
+def _macos_bundle_candidates(app_name: str) -> tuple[Path, ...]:
+    primary = MACOS_APPLICATIONS_DIR / f"{app_name}.app"
+    if app_name == "DICloak2":
+        return (primary, MACOS_APPLICATIONS_DIR / "DICloak 2.app")
+    return (primary,)
+
+
 def _macos_executable(app_name: str) -> Path:
-    bundle = MACOS_APPLICATIONS_DIR / f"{app_name}.app"
+    candidates = _macos_bundle_candidates(app_name)
+    bundle = next((path for path in candidates if path.is_dir()), candidates[0])
     try:
         with (bundle / "Contents" / "Info.plist").open("rb") as stream:
             info = plistlib.load(stream)

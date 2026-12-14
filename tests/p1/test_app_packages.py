@@ -234,6 +234,13 @@ class AppPackageTests(unittest.TestCase):
             applied = self._apply({**self.settings, "macos_app_name": "DICloak"}, platform="macos")
         self.assertEqual(applied["app"]["exe_path"], str(expected))
 
+    def test_mac_dicloak2_supports_finder_spaced_bundle_name(self):
+        expected = self._bundle(name="DICloak 2", executable="DICloak")
+        with mock.patch("core.app_packages.MACOS_APPLICATIONS_DIR", self.root):
+            applied = self._apply({**self.settings, "macos_app_name": "DICloak2"}, platform="macos")
+        self.assertEqual(applied["app"]["exe_path"], str(expected))
+        self.assertEqual(applied["app"]["process_name"], "DICloak")
+
     def test_mac_missing_bundle_fails_without_using_production_path(self):
         with mock.patch("core.app_packages.MACOS_APPLICATIONS_DIR", self.root):
             with self.assertRaisesRegex(AppPackageError, "Info.plist"):

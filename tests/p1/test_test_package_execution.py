@@ -32,6 +32,7 @@ def _profile() -> dict:
     return runtime_app_profile({
         "windows_exe_path": "C:/Disposable Test APP/DICloak.exe",
         "macos_app_name": "DICloak2",
+        "linux_exe_path": "/opt/DICloak/dicloak",
         "api_base_url": "http://gin-server-test.dicloak.com",
         "cdp_port": 9223,
     })
@@ -41,6 +42,15 @@ def _host() -> RemoteHost:
     return RemoteHost(
         name="test-mac", host="example.invalid", username="test-user",
         project_dir="/Users/test-user/project", config="config/config.macos.yaml",
+        platform="macos",
+    )
+
+
+def _linux_host() -> RemoteHost:
+    return RemoteHost(
+        name="test-linux", host="linux.invalid", username="dic",
+        project_dir="/home/dic/project", config="config/config.yaml",
+        platform="linux",
     )
 
 
@@ -278,6 +288,35 @@ class TestPackageRunnerPropagationTests(unittest.TestCase):
             command = streamlit_runner.preview_remote_command("test-mac", "precheck", "", app_profile=_profile())
         self.assertIn("--app-profile", command)
         self.assertIn("<run-id>", command)
+
+    def test_linux_remote_ui_execution_and_health_check_carry_test_profile(self) -> None:
+        linux_host = _linux_host()
+        result = SimpleNamespace(host_name="test-linux", exit_code=0, started_at=1.0, finished_at=2.0)
+        with (
+            mock.patch("streamlit_runner._remote_host_by_name", return_value=linux_host),
+            mock.patch("streamlit_runner.run_remote_tests", return_value=result) as run,
+            mock.patch("streamlit_runner.collect_remote_artifacts") as artifacts,
+        ):
+            streamlit_runner._run_remote_cli_unlocked(
+                "test-linux", "cases", "", queue.Queue(), attach_existing_app=True,
+                collect_artifacts=True, sync_before_run=False, ssh_host="", ssh_port=None,
+                ssh_username="", ssh_password="", case_ids=["tests.p0.example.TestExample.test_one"],
+                account_profile={"group_name": "test-group-2"},
+                stop_event=threading.Event(), app_profile=_profile(),
+            )
+        self.assertEqual(run.call_args.args[0].name, "test-linux")
+        self.assertEqual(run.call_args.args[1].app_profile["settings"]["linux_exe_path"], "/opt/DICloak/dicloak")
+        self.assertEqual(artifacts.call_args.kwargs["package_kind"], "test")
+
+        with (
+            mock.patch("core.remote_runner._stage_remote_app_profile", return_value="/private/linux-app.yaml"),
+            mock.patch("core.remote_runner._remove_remote_app_profile") as remove,
+            mock.patch("core.remote_runner._exec_ssh_command", return_value=0) as execute,
+        ):
+            health = run_remote_health_check(linux_host, queue.Queue(), app_profile=_profile())
+        self.assertEqual(health.exit_code, 0)
+        self.assertIn("/private/linux-app.yaml", execute.call_args.args[1])
+        remove.assert_called_once()
 
 
 class TestPackageSyncProtectionTests(unittest.TestCase):

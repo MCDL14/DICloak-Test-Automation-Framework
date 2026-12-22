@@ -12,6 +12,7 @@ from core.app_packages import resolve_api_url
 ENVIRONMENT_CREATE_API_URL = "https://gin-server.dicloak.com/gin/v1/env"
 ENVIRONMENT_BATCH_DELETE_API_URL = "https://gin-server.dicloak.com/gin/v1/env/batch"
 ENVIRONMENT_LIST_API_URL = "https://gin-server.dicloak.com/gin/v1/api/request/env"
+ENVIRONMENT_GROUP_LIST_API_URL = "https://gin-server.dicloak.com/gin/v1/env/group"
 ENVIRONMENT_CREATE_REQUEST_TIMEOUT_SECONDS = 30
 ENVIRONMENT_CREATE_REQUEST_ATTEMPTS = 3
 ENVIRONMENT_CREATE_PAYLOAD_TEMPLATE_PATH = (
@@ -19,6 +20,16 @@ ENVIRONMENT_CREATE_PAYLOAD_TEMPLATE_PATH = (
     / "test_data"
     / "environment_create_api_payload.json"
 )
+DATA_SYNC_ITEM_BITS: dict[str, int] = {
+    "Cookie": 1,
+    "BookMark": 2,
+    "Account": 4,
+    "Local Storage": 8,
+    "LocalStorage": 8,
+    "IndexedDB": 16,
+    "Extensions": 32,
+}
+_CANONICAL_DATA_SYNC_BIT_ORDER = (1, 2, 4, 8, 16, 32)
 
 
 class EnvironmentCreateRequestError(RuntimeError):
@@ -63,6 +74,7 @@ class EnvironmentCreateApiClient:
         self.logger = getattr(cdp_driver, "logger", None)
         self.last_created_environment_id = ""
         self.created_environment_ids: list[str] = []
+        self._cached_default_group_id: str | None = None
 
     def identity(self) -> EnvironmentCreateIdentity:
         raw = self.cdp.evaluate(
@@ -88,17 +100,54 @@ class EnvironmentCreateApiClient:
             raise EnvironmentCreateRequestError("current APP version is unavailable")
         return EnvironmentCreateIdentity(app_version=app_version)
 
+    def resolve_default_group_id(self) -> str:
+        if self._cached_default_group_id is not None:
+            return self._cached_default_group_id
+        identity = self.identity()
+        response = self._request_with_retry(
+            method="GET",
+            api_url=ENVIRONMENT_GROUP_LIST_API_URL,
+            operation="group list",
+            identity=identity,
+            payload={"page_no": 1, "page_size": 50},
+        )
+        records = environment_records_from_list_response(response)
+        default_group_id = ""
+        for record in records:
+            if bool(record.get("is_default")):
+                default_group_id = _first_mapping_value(record, ("id", "group_id"))
+                if default_group_id:
+                    break
+        if not default_group_id:
+            for record in records:
+                if _first_mapping_value(record, ("name", "group_name")) in ("未分组", "默认分组"):
+                    default_group_id = _first_mapping_value(record, ("id", "group_id"))
+                    if default_group_id:
+                        break
+        self._cached_default_group_id = default_group_id
+        return default_group_id
+
     def build_payload(
         self,
         *,
         name: str,
         browser_version_id: str = "152",
+        browser: str | None = None,
         remark: str | None = None,
+        start_params: str | None = None,
+        group_ids: Iterable[str] | None = None,
+        data_sync_mode: str | None = None,
+        custom_data_sync_items: Iterable[str] | None = None,
     ) -> dict[str, object]:
         return build_environment_create_payload(
             name=name,
             browser_version_id=browser_version_id,
+            browser=browser,
             remark=remark,
+            start_params=start_params,
+            group_ids=group_ids,
+            data_sync_mode=data_sync_mode,
+            custom_data_sync_items=custom_data_sync_items,
             template_path=self.payload_template_path,
         )
 
@@ -107,13 +156,28 @@ class EnvironmentCreateApiClient:
         *,
         name: str,
         browser_version_id: str = "152",
+        browser: str | None = None,
         remark: str | None = None,
+        start_params: str | None = None,
+        group_ids: Iterable[str] | None = None,
+        resolve_default_group: bool = False,
+        data_sync_mode: str | None = None,
+        custom_data_sync_items: Iterable[str] | None = None,
     ) -> dict[str, object]:
+        effective_group_ids = group_ids
+        if effective_group_ids is None and resolve_default_group:
+            default_group_id = self.resolve_default_group_id()
+            effective_group_ids = [default_group_id] if default_group_id else []
         identity = self.identity()
         payload = self.build_payload(
             name=name,
             browser_version_id=browser_version_id,
+            browser=browser,
             remark=remark,
+            start_params=start_params,
+            group_ids=effective_group_ids,
+            data_sync_mode=data_sync_mode,
+            custom_data_sync_items=custom_data_sync_items,
         )
         response = self._request_with_retry(
             method="POST",
@@ -379,7 +443,12 @@ def build_environment_create_payload(
     *,
     name: str,
     browser_version_id: str = "152",
+    browser: str | None = None,
     remark: str | None = None,
+    start_params: str | None = None,
+    group_ids: Iterable[str] | None = None,
+    data_sync_mode: str | None = None,
+    custom_data_sync_items: Iterable[str] | None = None,
     template_path: Path | str = ENVIRONMENT_CREATE_PAYLOAD_TEMPLATE_PATH,
 ) -> dict[str, object]:
     clean_name = str(name or "").strip()
@@ -391,6 +460,57 @@ def build_environment_create_payload(
 
     payload = load_environment_create_payload_template(template_path)
     payload["browser_version_id"] = clean_browser_version_id
+    if browser:
+        clean_browser = str(browser).strip().upper()
+        payload["browser"] = clean_browser
+        if clean_browser == "FIREFOX":
+            major = "".join(ch for ch in clean_browser_version_id if ch.isdigit()) or "158"
+            payload["ua"] = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:{major}.0) Gecko/20100101 Firefox/{major}.0"
+            payload["extensions_type"] = "BAN"
+            payload["extensions_group_id"] = ""
+            payload["data_config_option"] = [DATA_SYNC_ITEM_BITS["Cookie"]]
+    if group_ids is not None:
+        payload["group_ids"] = [
+            str(group_id).strip()
+            for group_id in group_ids
+            if str(group_id or "").strip()
+        ]
+    if data_sync_mode is not None or custom_data_sync_items is not None:
+        resolved_mode = str(
+            data_sync_mode if data_sync_mode is not None else "custom"
+        ).strip().lower()
+        if resolved_mode == "custom":
+            selected_bit_set: set[int] = set()
+            for raw_item in custom_data_sync_items or ():
+                label = str(raw_item or "").strip()
+                if not label:
+                    continue
+                if label not in DATA_SYNC_ITEM_BITS:
+                    raise ValueError(f"unsupported custom data sync item: {label}")
+                selected_bit_set.add(DATA_SYNC_ITEM_BITS[label])
+            ordered_bits = [
+                bit for bit in _CANONICAL_DATA_SYNC_BIT_ORDER if bit in selected_bit_set
+            ]
+            payload["data_type"] = "custom"
+            payload["data_config_option"] = ordered_bits
+            payload["data_config"] = json.dumps(
+                {"type": sum(ordered_bits), "dataType": "custom"},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        elif resolved_mode == "global":
+            payload["data_type"] = "global"
+            payload["data_config"] = '{"type":0,"dataType":"global"}'
+        else:
+            raise ValueError(f"unsupported data_sync_mode: {data_sync_mode}")
+    clean_start_params = str(start_params or "").strip()
+    if clean_start_params:
+        raw_config = payload.get("config")
+        inner_config = json.loads(raw_config) if isinstance(raw_config, str) else dict(raw_config or {})
+        if not isinstance(inner_config, dict):
+            raise EnvironmentCreateRequestError("environment create payload config field is not a JSON object")
+        inner_config["startParams"] = clean_start_params
+        payload["config"] = json.dumps(inner_config, ensure_ascii=False)
     payload["name"] = clean_name
     clean_remark = str(remark or "").strip()
     if clean_remark:

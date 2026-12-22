@@ -16,18 +16,61 @@ class ImportPage(BasePage):
     BATCH_IMPORT_DRAWER_REOPEN_RETRIES = 2
     BATCH_IMPORT_SUBMIT_STATE_SECONDS = 3
     BATCH_IMPORT_SECOND_SUBMIT_DELAY_SECONDS = 2
+    BATCH_IMPORT_DRAWER_STABLE_CHECKS = 2
+    BATCH_IMPORT_DRAWER_POLL_SECONDS = 0.2
+    BATCH_IMPORT_UNRESOLVED_SELECT_GRACE_SECONDS = 3.0
+    BATCH_IMPORT_UPLOAD_RETRIES = 2
+    BATCH_IMPORT_FILE_SETTLE_SECONDS = 0.8
     IMPORT_RESULT_TERMINAL_STATUSES = {"成功", "失败"}
 
     def open_batch_import(self) -> None:
         self.cdp.click_element_by_script(self._batch_create_dropdown_caret_script())
         self.cdp.click_element_by_script(self._visible_dropdown_item_script("批量导入"))
         self._wait_batch_import_drawer_visible()
+        self._wait_batch_import_drawer_ready()
 
     def choose_import_file(self, file_path: str | Path) -> None:
         file_path = Path(file_path)
-        self.cdp._page().locator("input[type=file][name=file]").set_input_files(str(file_path))
-        self._wait_import_file_uploaded(file_path.name)
-        self._selected_import_file = file_path
+        attempts = self.BATCH_IMPORT_UPLOAD_RETRIES + 1
+        for attempt in range(1, attempts + 1):
+            self._wait_batch_import_drawer_ready()
+            self._set_import_file_input(file_path, clear_first=attempt > 1)
+            self._wait_import_file_uploaded(file_path.name)
+            if self._confirm_import_file_stable(file_path.name):
+                self._selected_import_file = file_path
+                return
+        raise TimeoutError(
+            f"batch import file was cleared by drawer async refresh after {attempts} attempts: {file_path.name}"
+        )
+
+    def _set_import_file_input(self, file_path: Path, *, clear_first: bool = False) -> None:
+        file_input = self.cdp._page().locator("input[type=file][name=file]")
+        if clear_first:
+            # 抽屉异步重置表单时，Vue 上传状态被清空但原生 input.files 仍可能残留旧文件名；
+            # 先清空再重新写入，确保浏览器稳定触发新的 change 事件。
+            file_input.set_input_files([])
+        file_input.set_input_files(str(file_path))
+
+    def _confirm_import_file_stable(self, file_name: str) -> bool:
+        settle_seconds = max(float(self.BATCH_IMPORT_FILE_SETTLE_SECONDS), 0.0)
+        deadline = time.time() + settle_seconds
+        while True:
+            state = self._batch_import_drawer_ready_state()
+            if not self._is_import_file_uploaded(file_name):
+                return False
+            if int(state.get("loadingCount", 0) or 0) > 0:
+                return False
+            if time.time() >= deadline:
+                return True
+            time.sleep(self.BATCH_IMPORT_DRAWER_POLL_SECONDS)
+
+    def _ensure_import_file_present_before_submit(self) -> None:
+        file_path = getattr(self, "_selected_import_file", None)
+        if file_path is None:
+            return
+        if self._is_import_file_uploaded(file_path.name):
+            return
+        self.choose_import_file(file_path)
 
     def submit_import(self) -> None:
         file_path = getattr(self, "_selected_import_file", None)
@@ -52,6 +95,7 @@ class ImportPage(BasePage):
         )
 
     def _submit_active_batch_import_drawer(self) -> None:
+        self._ensure_import_file_present_before_submit()
         self.cdp.click_element_by_script(self._batch_import_button_script("确定"))
         state = self._wait_batch_import_submit_state(
             timeout_seconds=self.BATCH_IMPORT_SUBMIT_STATE_SECONDS
@@ -65,6 +109,7 @@ class ImportPage(BasePage):
         if delayed_state != "idle":
             return
 
+        self._ensure_import_file_present_before_submit()
         self.cdp.click_element_by_script(self._batch_import_button_script("确定"))
         second_state = self._wait_batch_import_submit_state(
             timeout_seconds=self.BATCH_IMPORT_SUBMIT_STATE_SECONDS
@@ -218,6 +263,45 @@ class ImportPage(BasePage):
             time.sleep(0.3)
         raise TimeoutError("batch import drawer did not appear")
 
+    def _wait_batch_import_drawer_ready(self) -> None:
+        # 批量导入抽屉打开后会异步请求 member/preference（带抽屉内 loading 遮罩）以及分组/扩展分组选项；
+        # 若在 preference 返回前就写入导入文件，偏好回填会重置表单把已上传文件刷掉。
+        timeout_seconds = config_timeout_seconds(self.config, "page_seconds", 10)
+        deadline = time.time() + timeout_seconds
+        stable_checks = 0
+        loading_cleared_since: float | None = None
+        last_state: dict = {}
+        while time.time() < deadline:
+            state = self._batch_import_drawer_ready_state()
+            last_state = state
+            visible = bool(state.get("visible"))
+            has_file_input = bool(state.get("hasFileInput"))
+            loading_count = int(state.get("loadingCount", 0) or 0)
+            unresolved_select = bool(state.get("hasUnresolvedNumericSelect"))
+            if visible and has_file_input and loading_count == 0:
+                now = time.time()
+                if loading_cleared_since is None:
+                    loading_cleared_since = now
+                select_ready = (
+                    not unresolved_select
+                    or (now - loading_cleared_since) >= self.BATCH_IMPORT_UNRESOLVED_SELECT_GRACE_SECONDS
+                )
+                if select_ready:
+                    stable_checks += 1
+                    if stable_checks >= self.BATCH_IMPORT_DRAWER_STABLE_CHECKS:
+                        return
+                else:
+                    stable_checks = 0
+            else:
+                loading_cleared_since = None
+                stable_checks = 0
+            time.sleep(self.BATCH_IMPORT_DRAWER_POLL_SECONDS)
+        raise TimeoutError(f"batch import drawer did not finish initializing: state={last_state}")
+
+    def _batch_import_drawer_ready_state(self) -> dict:
+        value = self.cdp.evaluate(self._batch_import_drawer_ready_state_script())
+        return value if isinstance(value, dict) else {}
+
     def _wait_batch_import_drawer_closed(self) -> None:
         deadline = time.time() + config_timeout_seconds(self.config, "page_seconds", 10)
         while time.time() < deadline:
@@ -236,23 +320,13 @@ class ImportPage(BasePage):
     def _import_result_dialog_visible(self) -> bool:
         return bool(self.cdp.evaluate(self._import_result_dialog_visible_script()))
 
+    def _is_import_file_uploaded(self, file_name: str) -> bool:
+        return bool(self.cdp.evaluate(self._import_file_uploaded_script(file_name)))
+
     def _wait_import_file_uploaded(self, file_name: str) -> None:
         deadline = time.time() + config_timeout_seconds(self.config, "page_seconds", 10)
         while time.time() < deadline:
-            uploaded = self.cdp.evaluate(
-                f"""
-                () => {{
-                    const expectedName = {file_name!r};
-                    const visible = (el) => {{
-                        const rect = el.getBoundingClientRect();
-                        return rect.width > 0 && rect.height > 0;
-                    }};
-                    return Array.from(document.querySelectorAll(".el-drawer"))
-                        .some((drawer) => visible(drawer) && (drawer.innerText || "").includes(expectedName));
-                }}
-                """
-            )
-            if uploaded:
+            if self._is_import_file_uploaded(file_name):
                 return
             time.sleep(0.3)
         raise TimeoutError(f"batch import file was not shown after upload: {file_name}")
@@ -349,6 +423,66 @@ class ImportPage(BasePage):
             return Array.from(document.querySelectorAll(".el-drawer"))
                 .some((drawer) => visible(drawer) && (drawer.innerText || "").includes("批量导入"));
         }
+        """
+
+    def _batch_import_drawer_ready_state_script(self) -> str:
+        return """
+        () => {
+            const visible = (el) => {
+                if (!el) return false;
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== "none"
+                    && style.visibility !== "hidden"
+                    && Number(style.opacity || "1") > 0.01
+                    && el.getAttribute("aria-hidden") !== "true"
+                    && !el.classList.contains("is-leave")
+                    && rect.width > 0
+                    && rect.height > 0
+                    && rect.right > 0
+                    && rect.bottom > 0
+                    && rect.left < window.innerWidth
+                    && rect.top < window.innerHeight;
+            };
+            const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+            const drawers = Array.from(document.querySelectorAll(".el-drawer"))
+                .filter((drawer) => visible(drawer) && (drawer.innerText || "").includes("批量导入"));
+            const drawer = drawers[drawers.length - 1];
+            if (!drawer) {
+                return { visible: false, hasFileInput: false, loadingCount: 0, hasUnresolvedNumericSelect: false };
+            }
+            const hasFileInput = Boolean(drawer.querySelector("input[type=file][name=file], input[type=file]"));
+            const loadingCount = Array.from(
+                drawer.querySelectorAll(".el-loading-mask, .is-loading, .el-skeleton, [aria-busy='true']")
+            ).filter(visible).length;
+            const hasUnresolvedNumericSelect = Array.from(drawer.querySelectorAll(".el-select"))
+                .filter(visible)
+                .some((select) => /^\\d{15,}$/.test(clean(select.innerText || select.textContent)));
+            return { visible: true, hasFileInput, loadingCount, hasUnresolvedNumericSelect };
+        }
+        """
+
+    def _import_file_uploaded_script(self, file_name: str) -> str:
+        return f"""
+        () => {{
+            const expectedName = {file_name!r};
+            const visible = (el) => {{
+                if (!el) return false;
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== "none"
+                    && style.visibility !== "hidden"
+                    && Number(style.opacity || "1") > 0.01
+                    && rect.width > 0
+                    && rect.height > 0;
+            }};
+            return Array.from(document.querySelectorAll(".el-drawer"))
+                .some((drawer) =>
+                    visible(drawer)
+                    && (drawer.innerText || "").includes("批量导入")
+                    && (drawer.innerText || "").includes(expectedName)
+                );
+        }}
         """
 
     def _batch_import_button_script(self, text: str) -> str:

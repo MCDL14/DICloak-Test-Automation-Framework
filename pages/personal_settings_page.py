@@ -51,17 +51,76 @@ class PersonalSettingsPage(BasePage):
             time.sleep(0.5)
         raise RuntimeError("environment cache directory was not found on basic settings page")
 
+    def delete_numeric_environment_cache_dirs_and_verify(self) -> tuple[Path, tuple[str, ...]]:
+        """Open basic settings, delete all 19-digit environment cache folders, and assert clean."""
+        from core.assertions import assert_equal, assert_true
+        from core.environment_cache import (
+            delete_numeric_environment_cache_dirs,
+            numeric_environment_cache_dirs,
+        )
+
+        self.open_from_avatar()
+        self.open_basic_settings()
+        cache_dir = self.environment_cache_dir()
+        cache_targets = numeric_environment_cache_dirs(cache_dir)
+        assert_true(
+            bool(cache_targets),
+            f"环境缓存目录中未找到 19 位纯数字文件夹: cache_dir={cache_dir}",
+        )
+        target_names = tuple(path.name for path in cache_targets)
+        deleted = delete_numeric_environment_cache_dirs(cache_dir)
+        assert_equal(
+            deleted,
+            target_names,
+            f"19 位环境缓存目录删除结果与预检目标不一致: expected={target_names}, actual={deleted}",
+        )
+        assert_equal(
+            numeric_environment_cache_dirs(cache_dir),
+            (),
+            f"19 位环境缓存目录删除后仍有残留: cache_dir={cache_dir}",
+        )
+        return cache_dir, target_names
+
     def open_download_record_kernel_tab(self) -> None:
         # 下载记录里的内核 tab 是自绘 tab，不是 Element Plus tab，需要限定在 #DownloadLog 内点击。
         self.cdp.click_element_by_script(self._download_record_tab_script(self.DOWNLOAD_RECORD_KERNEL_TAB_TEXTS))
         self._wait_for_download_record_kernel_tab()
 
-    def download_latest_kernel(self, major_version: str) -> str:
+    def select_kernel_family_tab(self, kernel_family: str = "chrome") -> None:
+        family = str(kernel_family or "chrome").strip().lower()
+        target_label = "火狐内核" if family == "firefox" else "谷歌内核"
+        self.cdp.evaluate(
+            f"""
+            () => {{
+                const targetLabel = {target_label!r};
+                const root = document.querySelector('#CoreVersion') || document;
+                const visible = (el) => {{
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                }};
+                const tab = Array.from(root.querySelectorAll('div, span, button'))
+                    .filter(visible)
+                    .find((el) => (el.innerText || el.textContent || '').trim() === targetLabel);
+                if (tab) tab.click();
+            }}
+            """
+        )
+        time.sleep(0.4)
+
+    def download_latest_kernel(self, major_version: str, *, kernel_family: str = "chrome") -> str:
         # 内核版本区域按主版本分组，只点击目标分组内的下载按钮。
         major_version = self._kernel_major(major_version)
-        latest_version = self.latest_kernel_version(major_version)
+        if kernel_family != "chrome":
+            self.select_kernel_family_tab(kernel_family)
+            latest_version = self.latest_kernel_version(major_version, kernel_family=kernel_family)
+        else:
+            latest_version = self.latest_kernel_version(major_version)
         self.cdp.click_element_by_script(self._kernel_download_button_script(major_version))
         return latest_version
+
+    @staticmethod
+    def _kernel_family_prefix(kernel_family: str = "chrome") -> str:
+        return "Firefox" if str(kernel_family or "chrome").strip().lower() == "firefox" else "Chrome"
 
     @staticmethod
     def _kernel_major(major_version: str) -> str:
@@ -70,48 +129,57 @@ class PersonalSettingsPage(BasePage):
             raise ValueError("浏览器内核主版本必须是有效数字")
         return major
 
-    def _download_record_kernel_states(self) -> list[dict]:
+    def _download_record_kernel_states(self, *, kernel_family: str = "chrome") -> list[dict]:
+        prefix = self._kernel_family_prefix(kernel_family)
         states = self.cdp.evaluate(
-            """
-            () => {
+            f"""
+            () => {{
                 const root = document.querySelector('#DownloadLog');
                 if (!root) return [];
-                const visible = el => {
+                const pattern = new RegExp("{prefix}\\\\s+([0-9]+\\\\.[0-9]+(?:\\\\.[0-9]+)+)");
+                const visible = el => {{
                     const r = el.getBoundingClientRect();
                     const s = getComputedStyle(el);
                     return r.width > 0 && r.height > 0 && s.display !== 'none'
                         && s.visibility !== 'hidden';
-                };
+                }};
                 return Array.from(root.querySelectorAll('ul li')).filter(visible)
-                    .map(row => {
+                    .map(row => {{
                         const text = row.innerText || row.textContent || '';
-                        const match = text.match(/Chrome\\s+([0-9]+\\.[0-9]+(?:\\.[0-9]+)+)/);
+                        const match = text.match(pattern);
                         const button = Array.from(row.querySelectorAll('button'))
                             .find(b => visible(b) && b.querySelector('.icon-fail'));
                         const busy = /下载中|正在下载|解压中|正在解压|安装中/.test(text)
                             || Array.from(row.querySelectorAll('.el-progress, [role=progressbar], .is-loading'))
                                 .some(visible);
-                        return {
+                        return {{
                             version: match ? match[1] : '',
                             deletable: Boolean(button && !button.disabled),
                             busy,
                             failed: /下载失败|解压失败|安装失败|已取消/.test(text),
-                        };
-                    }).filter(row => row.version);
-            }
+                        }};
+                    }}).filter(row => row.version);
+            }}
             """
         )
         return [item for item in states if isinstance(item, dict)] if isinstance(states, list) else []
 
-    def download_record_kernel_versions(self, major_version: str | None = None) -> list[str]:
+    def download_record_kernel_versions(
+        self, major_version: str | None = None, *, kernel_family: str = "chrome"
+    ) -> list[str]:
         major = self._kernel_major(major_version) if major_version is not None else None
+        states = (
+            self._download_record_kernel_states(kernel_family=kernel_family)
+            if kernel_family != "chrome"
+            else self._download_record_kernel_states()
+        )
         return [
             str(item["version"])
-            for item in self._download_record_kernel_states()
+            for item in states
             if major is None or str(item.get("version", "")).split(".", 1)[0] == major
         ]
 
-    def delete_downloaded_kernels(self, major_version: str) -> list[str]:
+    def delete_downloaded_kernels(self, major_version: str, *, kernel_family: str = "chrome") -> list[str]:
         """逐一删除目标主版本的记录，返回实际删除成功的完整版本号。"""
         major = self._kernel_major(major_version)
         self.open_download_record_kernel_tab()
@@ -119,8 +187,13 @@ class PersonalSettingsPage(BasePage):
         removed: list[str] = []
         deadline = time.monotonic() + timeout_seconds(self.config, "kernel_download_seconds", 300)
         while time.monotonic() < deadline:
+            states = (
+                self._download_record_kernel_states(kernel_family=kernel_family)
+                if kernel_family != "chrome"
+                else self._download_record_kernel_states()
+            )
             records = [
-                item for item in self._download_record_kernel_states()
+                item for item in states
                 if str(item.get("version", "")).split(".", 1)[0] == major
             ]
             if not records:
@@ -128,13 +201,28 @@ class PersonalSettingsPage(BasePage):
             version = str(records[0]["version"])
             if records[0].get("busy") or not records[0].get("deletable"):
                 raise RuntimeError(f"目标内核当前不可删除: {version}，请确认未被环境占用")
-            self.cdp.click_element_by_script(self._kernel_delete_button_script(version))
+            delete_script = (
+                self._kernel_delete_button_script(version, kernel_family=kernel_family)
+                if kernel_family != "chrome"
+                else self._kernel_delete_button_script(version)
+            )
+            self.cdp.click_element_by_script(delete_script)
             while time.monotonic() < deadline:
-                if version not in self.download_record_kernel_versions(major):
+                current_versions = (
+                    self.download_record_kernel_versions(major, kernel_family=kernel_family)
+                    if kernel_family != "chrome"
+                    else self.download_record_kernel_versions(major)
+                )
+                if version not in current_versions:
                     # 删除会异步重绘列表；必须重新扫描本地版本，不能将短暂空态
                     # 或其他行减少当作该主版本已经全部删除。
                     self.refresh_download_record_kernels()
-                    if version not in self.download_record_kernel_versions(major):
+                    refreshed_versions = (
+                        self.download_record_kernel_versions(major, kernel_family=kernel_family)
+                        if kernel_family != "chrome"
+                        else self.download_record_kernel_versions(major)
+                    )
+                    if version not in refreshed_versions:
                         if version not in removed:
                             removed.append(version)
                         break
@@ -177,10 +265,12 @@ class PersonalSettingsPage(BasePage):
         }
         """
 
-    def _kernel_delete_button_script(self, version: str) -> str:
+    def _kernel_delete_button_script(self, version: str, *, kernel_family: str = "chrome") -> str:
+        prefix = self._kernel_family_prefix(kernel_family)
         return """
         () => {
             const expectedVersion = __VERSION__;
+            const pattern = new RegExp(__PREFIX__ + "\\\\s+([0-9]+\\\\.[0-9]+(?:\\\\.[0-9]+)+)");
             const root = document.querySelector('#DownloadLog');
             if (!root) return null;
             const visible = el => {
@@ -188,15 +278,14 @@ class PersonalSettingsPage(BasePage):
                 return r.width > 0 && r.height > 0;
             };
             for (const row of Array.from(root.querySelectorAll('ul li')).filter(visible)) {
-                const match = (row.innerText || row.textContent || '')
-                    .match(/Chrome\\s+([0-9]+\\.[0-9]+(?:\\.[0-9]+)+)/);
+                const match = (row.innerText || row.textContent || '').match(pattern);
                 if (!match || match[1] !== expectedVersion) continue;
                 return Array.from(row.querySelectorAll('button'))
                     .find(b => visible(b) && !b.disabled && b.querySelector('.icon-fail')) || null;
             }
             return null;
         }
-        """.replace("__VERSION__", json.dumps(version))
+        """.replace("__VERSION__", json.dumps(version)).replace("__PREFIX__", json.dumps(prefix))
 
     def _confirm_kernel_deletion_if_visible(self) -> None:
         self.cdp.evaluate(
@@ -219,7 +308,12 @@ class PersonalSettingsPage(BasePage):
         )
 
     def wait_kernel_download_completed(
-        self, major_version: str, version: str, timeout_seconds: int
+        self,
+        major_version: str,
+        version: str,
+        timeout_seconds: int,
+        *,
+        kernel_family: str = "chrome",
     ) -> None:
         major = self._kernel_major(major_version)
         if not re.fullmatch(rf"{re.escape(major)}\.[0-9]+(?:\.[0-9]+)+", version):
@@ -227,7 +321,12 @@ class PersonalSettingsPage(BasePage):
         self.open_download_record_kernel_tab()
         deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
-            for item in self._download_record_kernel_states():
+            states = (
+                self._download_record_kernel_states(kernel_family=kernel_family)
+                if kernel_family != "chrome"
+                else self._download_record_kernel_states()
+            )
+            for item in states:
                 if item.get("version") != version:
                     continue
                 if item.get("failed"):
@@ -237,9 +336,10 @@ class PersonalSettingsPage(BasePage):
             time.sleep(0.5)
         raise TimeoutError(f"等待内核下载完成超时: {version}")
 
-    def latest_kernel_version(self, major_version: str) -> str:
-        # 从目标主版本分组的“最新为 Chrome ...”中提取完整版本。
+    def latest_kernel_version(self, major_version: str, *, kernel_family: str = "chrome") -> str:
+        # 从目标主版本分组的“最新为 Chrome/Firefox ...”中提取完整版本。
         major_version = self._kernel_major(major_version)
+        prefix = self._kernel_family_prefix(kernel_family)
         script = f"""
         () => {{
             const section = document.querySelector("#CoreVersion");
@@ -251,7 +351,7 @@ class PersonalSettingsPage(BasePage):
             }});
             const block = blocks[0] || section;
             const text = block.innerText || block.textContent || "";
-            const match = text.match(new RegExp("Chrome\\\\s+({major_version}\\\\.\\\\d+(?:\\\\.\\\\d+)+)"));
+            const match = text.match(new RegExp("{prefix}\\\\s+({major_version}\\\\.\\\\d+(?:\\\\.\\\\d+)+)"));
             return match ? match[1] : "";
         }}
         """

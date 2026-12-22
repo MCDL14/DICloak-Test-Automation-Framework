@@ -47,7 +47,7 @@ class TestRecoveryManager:
 
     def _recover_module_home(self, test: unittest.TestCase, cdp: Any, config: dict[str, Any]) -> None:
         module_name = get_test_case_module(test)
-        if module_name == "环境管理":
+        if module_name in {"环境管理", "火狐内核"}:
             EnvironmentPage(cdp_driver=cdp, config=config).recover_to_module_home()
         elif module_name == "环境分组管理":
             EnvironmentGroupPage(cdp_driver=cdp, config=config).recover_to_module_home()

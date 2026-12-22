@@ -58,3 +58,17 @@ def local_auth_lab_login_credentials_by_site(
         site_id: local_auth_lab_login_credentials(config, site_id)
         for site_id in site_ids
     }
+
+
+def ensure_local_auth_lab_users(
+    config: dict[str, Any],
+    credentials: dict[str, tuple[str, str]],
+) -> None:
+    """Ensure the specified Local Auth Lab users exist before running login flows."""
+    from core.local_auth_lab.client import LocalAuthLabClient
+    from core.local_auth_lab.settings import LocalAuthLabSettings
+
+    settings = LocalAuthLabSettings.from_config(config).ensure_persistent_credentials()
+    client = LocalAuthLabClient(settings)
+    for site_id, (username, password) in credentials.items():
+        client.ensure_user(site_id, username, password)

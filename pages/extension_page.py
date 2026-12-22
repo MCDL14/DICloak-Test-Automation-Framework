@@ -1937,7 +1937,10 @@ class ExtensionPage(BasePage):
         () => {{
             const expectedLabel = {field_label!r};
             const clean = (value) => String(value || "").replace(/\\s+/g, "").trim();
+            const expectedClean = clean(expectedLabel);
+            const inTopHeader = (el) => Boolean(el && el.closest("header, .el-header, .tool-bar-ri"));
             const visible = (el) => {{
+                if (!el) return false;
                 const style = window.getComputedStyle(el);
                 const rect = el.getBoundingClientRect();
                 return style.display !== "none"
@@ -1945,16 +1948,29 @@ class ExtensionPage(BasePage):
                     && rect.width > 0
                     && rect.height > 0;
             }};
-            const forms = Array.from(document.querySelectorAll(".el-form-item, label, div")).filter(visible);
-            for (const item of forms) {{
-                const text = clean(item.innerText || item.textContent);
-                if (!text.includes(clean(expectedLabel))) continue;
-                const input = Array.from(item.querySelectorAll("input")).find(visible);
-                if (input) return input;
-            }}
-            return Array.from(document.querySelectorAll("input"))
-                .filter(visible)
-                .find((input) => clean(input.getAttribute("placeholder") || "").includes(clean(expectedLabel))) || null;
+            const editableInput = (input) => (
+                visible(input)
+                && !input.readOnly
+                && !input.disabled
+                && !input.closest(".el-dialog")
+                && !inTopHeader(input)
+            );
+            // 优先直接按 placeholder 匹配主内容区可编辑输入框，避免外层容器命中测试包顶部“请求地址”只读下拉框。
+            const byPlaceholder = Array.from(document.querySelectorAll("input"))
+                .find((input) => editableInput(input) && clean(input.getAttribute("placeholder") || "").includes(expectedClean));
+            if (byPlaceholder) return byPlaceholder;
+
+            // 回退按最内层表单项/容器匹配，排除顶部栏与弹窗。
+            const containers = Array.from(document.querySelectorAll(".el-form-item, label, div"))
+                .filter((item) => visible(item) && !item.closest(".el-dialog") && !inTopHeader(item))
+                .map((item) => {{
+                    const text = clean(item.innerText || item.textContent);
+                    const input = Array.from(item.querySelectorAll("input")).find(editableInput) || null;
+                    return {{ item, text, input }};
+                }})
+                .filter((entry) => entry.input && entry.text.includes(expectedClean))
+                .sort((left, right) => left.text.length - right.text.length);
+            return containers.length ? containers[0].input : null;
         }}
         """
 
@@ -1970,7 +1986,7 @@ class ExtensionPage(BasePage):
                     && rect.height > 0;
             }};
             return Array.from(document.querySelectorAll({self.locator("extension_name_search_input")!r}))
-                .find((input) => visible(input) && !input.closest(".el-dialog")) || null;
+                .find((input) => visible(input) && !input.closest(".el-dialog") && !input.closest("header, .el-header, .tool-bar-ri")) || null;
         }}
         """
 
@@ -1994,7 +2010,7 @@ class ExtensionPage(BasePage):
                     && rect.height > 0;
             }};
             return Array.from(document.querySelectorAll({self.locator("list_search_button")!r}))
-                .find((button) => visible(button) && !button.closest(".el-dialog")) || null;
+                .find((button) => visible(button) && !button.closest(".el-dialog") && !button.closest("header, .el-header, .tool-bar-ri")) || null;
         }}
         """
 
@@ -2010,8 +2026,13 @@ class ExtensionPage(BasePage):
                     && rect.width > 0
                     && rect.height > 0;
             }};
+            // 排除弹窗、分页器以及测试包顶部导航栏（如“请求地址 test”下拉框），保持生产包与测试包索引一致。
             const selects = Array.from(document.querySelectorAll(".el-select"))
-                .filter((select) => visible(select) && !select.closest(".el-dialog"));
+                .filter((select) =>
+                    visible(select)
+                    && !select.closest(".el-dialog")
+                    && !select.closest("header, .el-header, .tool-bar-ri, .el-pagination")
+                );
             return selects[expectedIndex] || null;
         }}
         """

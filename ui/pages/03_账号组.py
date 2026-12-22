@@ -42,7 +42,7 @@ is_test_package = package_label == "测试 APP 包"
 package_kind = "test" if is_test_package else "production"
 account_groups_path = _PROJECT_ROOT / TEST_ACCOUNT_GROUPS_PATH if is_test_package else _ACCOUNT_GROUPS_PATH
 st.caption(
-    "两组账号分别供 Windows 本机和 macOS 远程执行选择。"
+    "两组账号分别供 Windows 本机及远程节点（macOS / Linux）执行选择。"
     f"当前编辑：{package_label}，仅保存到 `{account_groups_path.relative_to(_PROJECT_ROOT).as_posix()}`；不会改写另一套账号。"
 )
 
@@ -79,6 +79,11 @@ if is_test_package:
                 key="test_package_macos_app_name",
                 help="从 /Applications 下所选 .app 的 Info.plist 解析真实可执行文件；请确认安装的是测试包。",
             )
+            test_linux_path = st.text_input(
+                "Linux 测试包可执行文件路径", value=package_settings["linux_exe_path"],
+                key="test_package_linux_exe_path", placeholder="填写 Linux 测试包可执行文件绝对路径，如 /opt/DICloak/dicloak",
+                help="只用于 Linux 远程测试包入口；默认 /opt/DICloak/dicloak（.deb 安装路径）。留空时不能执行 Linux 测试包，不会回退生产包配置。请确认该路径实际安装的是测试构建。",
+            ).strip()
             test_cdp_port = st.number_input(
                 "测试包 CDP 端口", min_value=1, max_value=65535,
                 value=int(package_settings["cdp_port"]), step=1, key="test_package_cdp_port",
@@ -90,7 +95,8 @@ if is_test_package:
             try:
                 save_test_package_settings(_PROJECT_ROOT / TEST_PACKAGE_SETTINGS_PATH, {
                     "windows_exe_path": test_windows_path, "api_base_url": test_api_base,
-                    "macos_app_name": test_mac_name, "cdp_port": int(test_cdp_port),
+                    "macos_app_name": test_mac_name, "linux_exe_path": test_linux_path,
+                    "cdp_port": int(test_cdp_port),
                 })
                 st.success("测试包运行配置已保存，执行页将读取新配置；生产包配置未改变。")
             except AppPackageError as exc:
@@ -197,7 +203,15 @@ with st.form("test_package_account_groups_form" if is_test_package else "account
                 value=group["member_api_token"],
                 type=secret_input_type,
                 key=f"{slot_key}_member_api_token",
-                help="停用和到期用例调用成员编辑 Open API。不同团队必须使用对应团队的 token。",
+                help="供 Local Open API（打开/关闭环境等）使用；不同团队必须使用对应团队的 token。",
+            ).strip()
+
+            member_http_api_key = st.text_input(
+                "成员HTTP API key",
+                value=group["member_http_api_key"],
+                type=secret_input_type,
+                key=f"{slot_key}_member_http_api_key",
+                help="供成员查询、编辑（停用和到期停用）接口用例使用；不同账号组请配置各自团队的密钥。",
             ).strip()
 
             http_api_key = st.text_input(
@@ -226,6 +240,7 @@ with st.form("test_package_account_groups_form" if is_test_package else "account
                     "member_id": internal_member_id,
                 },
                 "member_api_token": member_api_token,
+                "member_http_api_key": member_http_api_key,
                 "http_api_key": http_api_key,
             }
 

@@ -81,6 +81,7 @@ class AppPackageTests(unittest.TestCase):
         first = default_test_package_settings()
         self.assertEqual(first, {
             "windows_exe_path": "", "macos_app_name": "DICloak2",
+            "linux_exe_path": "/opt/DICloak/dicloak",
             "api_base_url": "http://gin-server-test.dicloak.com", "cdp_port": 9223,
         })
         first["windows_exe_path"] = "changed"
@@ -121,6 +122,8 @@ class AppPackageTests(unittest.TestCase):
                 normalize_test_package_settings({"cdp_port": port})
         with self.assertRaises(AppPackageError):
             normalize_test_package_settings({"windows_exe_path": []})
+        with self.assertRaises(AppPackageError):
+            normalize_test_package_settings({"linux_exe_path": []})
 
     def test_test_api_must_be_root_http_url_without_credentials_or_query(self):
         for url in ("ftp://test.example", "https://user:secret@test.example", "https://test.example/gin",
@@ -163,8 +166,23 @@ class AppPackageTests(unittest.TestCase):
     def test_missing_fields_are_specific_to_selected_platform(self):
         self.assertIn("Windows 测试 APP 可执行文件路径", package_missing_fields(default_test_package_settings(), "windows"))
         self.assertEqual(package_missing_fields(default_test_package_settings(), "macos"), [])
+        self.assertEqual(package_missing_fields(default_test_package_settings(), "linux"), [])
+        self.assertEqual(
+            package_missing_fields({**default_test_package_settings(), "linux_exe_path": ""}, "linux"),
+            ["Linux 测试 APP 可执行文件路径"],
+        )
+        self.assertEqual(
+            package_missing_fields({**self.settings, "linux_exe_path": ""}, "windows"),
+            [],
+        )
+        self.assertEqual(
+            package_missing_fields({**default_test_package_settings(), "linux_exe_path": ""}, "macos"),
+            [],
+        )
         missing = package_missing_fields({"api_base_url": ""}, "macos")
         self.assertEqual(missing, ["测试服务端 API 根地址"])
+        missing_linux = package_missing_fields({"api_base_url": ""}, "linux")
+        self.assertEqual(missing_linux, ["测试服务端 API 根地址"])
 
     def test_runtime_profile_is_idempotent_and_copies_settings(self):
         first = runtime_app_profile(self.settings)
@@ -255,9 +273,52 @@ class AppPackageTests(unittest.TestCase):
                 with self.subTest(value=value), self.assertRaises(AppPackageError):
                     self._apply(platform="macos")
 
+    def test_linux_profile_overrides_paths_preserves_browser_process_and_cdp_auth(self):
+        self.base["platforms"] = {"linux": {
+            "executable_path": "/opt/prod/dicloak",
+            "work_dir": "/opt/prod",
+            "process_name": "prod-dicloak",
+            "browser_process_name": "ginsbrowser",
+            "cdp_auth": {"timeout_seconds": 19},
+        }}
+        before = copy.deepcopy(self.base)
+        settings = {**default_test_package_settings(), "linux_exe_path": "/opt/DICloak-test/dicloak"}
+        applied = self._apply(settings, platform="linux")
+        resolved = resolve_app_config(applied, "linux")
+        self.assertEqual(resolved.exe_path.as_posix(), "/opt/DICloak-test/dicloak")
+        self.assertEqual(resolved.work_dir.as_posix(), "/opt/DICloak-test")
+        self.assertEqual(resolved.process_name, "dicloak")
+        self.assertEqual(resolved.browser_process_name, "ginsbrowser")
+        self.assertEqual(applied["app"]["isolation"], "executable_path")
+        self.assertEqual(applied["platforms"]["linux"]["isolation"], "executable_path")
+        self.assertEqual(applied["cdp"]["port"], 9223)
+        self.assertEqual(applied["cdp"]["host"], "127.0.0.1")
+        self.assertEqual(applied["_app_package_kind"], "test")
+        self.assertEqual(resolved.cdp_auth["timeout_seconds"], 19)
+        self.assertEqual(self.base, before)
+
+    def test_linux_copied_path_removes_outer_quotes_and_direction_marks(self):
+        expected = "/opt/DICloak/dicloak"
+        for value in ("\u202a" + expected + "\u202c", f'"{expected}"', f"'{expected}'"):
+            with self.subTest(value=repr(value)):
+                settings = normalize_test_package_settings({"linux_exe_path": value})
+                self.assertEqual(settings["linux_exe_path"], expected)
+                applied = self._apply(settings, platform="linux")
+                self.assertEqual(applied["app"]["exe_path"], expected)
+
+    def test_blank_linux_path_never_falls_back_to_production(self):
+        with self.assertRaisesRegex(AppPackageError, "Linux"):
+            self._apply({**default_test_package_settings(), "linux_exe_path": ""}, platform="linux")
+
+    def test_linux_requires_absolute_posix_executable_file_path(self):
+        for value in ("dicloak", "./dicloak", "opt/DICloak/dicloak", "/", "/opt/DICloak/",
+                      "/opt/../etc/passwd", "C:/DICloak/DICloak.exe", "/opt/DICloak\\dicloak"):
+            with self.subTest(value=value), self.assertRaises(AppPackageError):
+                self._apply({**self.settings, "linux_exe_path": value}, platform="linux")
+
     def test_unsupported_platform_fails_closed(self):
-        with self.assertRaisesRegex(AppPackageError, "Windows"):
-            self._apply(platform="linux")
+        with self.assertRaisesRegex(AppPackageError, "Linux"):
+            self._apply(platform="freebsd")
 
     def test_malformed_base_config_sections_fail_with_safe_error(self):
         for section in ("app", "platforms", "cdp", "api", "account", "test_data"):

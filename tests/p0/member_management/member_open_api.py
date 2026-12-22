@@ -11,6 +11,7 @@ from core.config import timeout_seconds
 from core.app_packages import resolve_api_url
 
 
+API_MEMBER_HTTP_KEY_ENV = "DICLOAK_API_MEMBER_HTTP_KEY"
 API_TOKEN_ENV = "DICLOAK_API_MEMBER_EDIT_TOKEN"
 API_MEMBER_ID_ENV = "DICLOAK_API_MEMBER_EDIT_MEMBER_ID"
 DEFAULT_BASE_URL = "https://app.dicloak.com/gin/v1/api/member/open/edit?"
@@ -66,13 +67,22 @@ class MemberEditApiClient:
 
     def _load_api_config(self) -> MemberEditApiConfig:
         data = api_member_edit_data(self.config)
+        account = self.config.get("account", {})
+        account_map = account if isinstance(account, dict) else {}
         base_url = resolve_api_url(self.config, str(data.get("base_url") or DEFAULT_BASE_URL).strip())
         is_test_package = self.config.get("_app_package_kind") == "test"
         profile_selected = bool(self.config.get("_account_profile_file"))
+        if "member_http_api_key" in data:
+            explicit_token = data.get("member_http_api_key")
+        elif "member_http_api_key" in account_map:
+            explicit_token = account_map.get("member_http_api_key")
+        else:
+            explicit_token = data.get("token")
+        env_token = os.environ.get(API_MEMBER_HTTP_KEY_ENV) or os.environ.get(API_TOKEN_ENV)
         token = str(
-            (data.get("token") if profile_selected else os.environ.get(API_TOKEN_ENV))
-            or data.get("token")
-            or os.environ.get(API_TOKEN_ENV)
+            (explicit_token if profile_selected else env_token)
+            or explicit_token
+            or ("" if profile_selected else env_token)
             or ""
         ).strip()
         member_id = str(
@@ -85,7 +95,7 @@ class MemberEditApiClient:
         if is_test_package:
             # Test-package credentials must come from its explicit account data,
             # never production environment variables or historical member IDs.
-            token = str(data.get("token") or "").strip()
+            token = str(explicit_token or "").strip()
             member_id = str(data.get("external_member_id") or "").strip()
         status_retry = _nested_mapping(data, "status_retry")
         status_retry_times = self._positive_int(
@@ -100,7 +110,8 @@ class MemberEditApiClient:
             raise AssertionError("member edit api base_url is empty")
         if not token:
             raise AssertionError(
-                f"member edit api token is empty; set {API_TOKEN_ENV} or config/test_data.yaml test_data.api_member_edit.token"
+                "member edit api token is empty (成员HTTP API key); "
+                f"请在账号组填写“成员HTTP API key”，或设置 {API_MEMBER_HTTP_KEY_ENV} / config/test_data.yaml test_data.api_member_edit.member_http_api_key"
             )
         if not member_id:
             raise AssertionError(

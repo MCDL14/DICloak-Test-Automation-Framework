@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+from collections.abc import Iterable
 from typing import Any
 
 from core.local_auth_lab.settings import LocalAuthLabSettings
@@ -73,3 +75,33 @@ class LocalAuthLabPage(BasePage):
     @property
     def token_fingerprint(self) -> str:
         return self.text("token_fingerprint")
+
+    def visit_sites(
+        self,
+        site_ids: Iterable[str],
+        *,
+        login_credentials: dict[str, tuple[str, str]] | None = None,
+        ensure_only_if_logged_out: bool = False,
+        wait_after_login_seconds: float = 2.0,
+        run_id_prefix: str = "auth-lab",
+    ) -> dict[str, tuple[str, str]]:
+        """Open each auth-lab site, optionally log in, and return `{site_id: (status, account)}`."""
+        statuses: dict[str, tuple[str, str]] = {}
+        for site_id in site_ids:
+            self.open(site_id)
+            if login_credentials and site_id in login_credentials:
+                username, password = login_credentials[site_id]
+                if ensure_only_if_logged_out and self.auth_status == "已登录":
+                    if self.current_account != username:
+                        self.logout()
+                        self.login(username, password, run_id=f"{run_id_prefix}-{site_id}")
+                        if wait_after_login_seconds > 0:
+                            time.sleep(wait_after_login_seconds)
+                else:
+                    if self.auth_status == "已登录":
+                        self.logout()
+                    self.login(username, password, run_id=f"{run_id_prefix}-{site_id}")
+                    if wait_after_login_seconds > 0:
+                        time.sleep(wait_after_login_seconds)
+            statuses[site_id] = (self.auth_status, self.current_account)
+        return statuses

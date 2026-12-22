@@ -220,6 +220,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_member_edit": {
             "base_url": "https://app.dicloak.com/gin/v1/api/member/open/edit?",
             "token": "",
+            "member_http_api_key": "",
             "external_member_id": "1917463861065080834",
             "internal_member": {
                 "member_id": "1947196562844110850",

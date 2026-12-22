@@ -34,7 +34,7 @@ class ExitCode:
 _SENSITIVE_STARTUP_ERROR = re.compile(
     r"--(?:dicloak-debug-token|private-key)(?:[=\s]|$)"
     r"|[\"']?(?:token|x[-_]token|(?:access|refresh|debug)[-_]token|x[-_]http[-_]key|"
-    r"http_api_key|api[-_]key|authorization|password|private[-_]key(?:[-_]path)?)[\"']?\s*[:=]"
+    r"member_http_api_key|member_api_token|http_api_key|api[-_]key|authorization|password|private[-_]key(?:[-_]path)?)[\"']?\s*[:=]"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]{40,}",
     re.IGNORECASE,
@@ -66,6 +66,7 @@ class AutomationRunner:
     PRIORITY_TEST_MODULES = (
         "tests.p0.environment_management.test_01_download_142_kernel",
         "tests.p0.environment_management.test_01_download_152_kernel",
+        "tests.p0.firefox_kernel.test_01_download_firefox_kernel",
     )
 
     def __init__(self, config: dict[str, Any], logger: logging.Logger):

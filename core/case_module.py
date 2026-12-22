@@ -8,6 +8,7 @@ from typing import TypeVar
 
 SUPPORTED_CASE_MODULES = (
     "环境管理",
+    "火狐内核",
     "代理管理",
     "扩展管理",
     "环境分组管理",
@@ -22,6 +23,12 @@ _CASE_MODULE_ALIASES = {
     "environment_management": "环境管理",
     "环境": "环境管理",
     "环境管理": "环境管理",
+    "firefox": "火狐内核",
+    "firefox_kernel": "火狐内核",
+    "firefox_management": "火狐内核",
+    "火狐": "火狐内核",
+    "火狐内核": "火狐内核",
+    "火狐环境": "火狐内核",
     "proxy": "代理管理",
     "proxy_management": "代理管理",
     "代理": "代理管理",

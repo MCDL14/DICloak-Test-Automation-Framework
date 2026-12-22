@@ -4,7 +4,7 @@ import os
 import plistlib
 import tempfile
 from copy import deepcopy
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
@@ -18,7 +18,8 @@ TEST_PACKAGE_SETTINGS_PATH = Path("config/test_app_package.yaml")
 TEST_ACCOUNT_GROUPS_PATH = Path("config/account_groups.test.yaml")
 MACOS_APPLICATIONS_DIR = Path("/Applications")
 MACOS_TEST_APP_NAMES = ("DICloak", "DICloak2")
-_SETTINGS_FIELDS = frozenset({"windows_exe_path", "macos_app_name", "api_base_url", "cdp_port"})
+_SETTINGS_FIELDS = frozenset({"windows_exe_path", "macos_app_name", "linux_exe_path", "api_base_url", "cdp_port"})
+DEFAULT_LINUX_TEST_EXE_PATH = "/opt/DICloak/dicloak"
 _PRODUCTION_API_HOSTS = frozenset({"gin-server.dicloak.com", "gin-server.dicloak.net", "app.dicloak.com"})
 _COPIED_PATH_MARKS = frozenset("\u200b\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff")
 
@@ -31,6 +32,7 @@ def default_test_package_settings() -> dict[str, Any]:
     return {
         "windows_exe_path": "",
         "macos_app_name": "DICloak2",
+        "linux_exe_path": DEFAULT_LINUX_TEST_EXE_PATH,
         "api_base_url": "http://gin-server-test.dicloak.com",
         "cdp_port": 9223,
     }
@@ -66,9 +68,9 @@ def _api_base_url(value: str, *, test_package: bool = False) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
 
 
-def _normalize_copied_windows_path(value: str) -> str:
-    # Explorer / rich-text copying can wrap an otherwise absolute path in
-    # invisible direction marks. Remove only wrappers, preserving the filename.
+def _normalize_copied_path(value: str) -> str:
+    # Explorer / terminal / rich-text copying can wrap an otherwise absolute path in
+    # invisible direction marks or outer quotes. Remove only wrappers, preserving the filename.
     def trim_wrappers(text: str) -> str:
         start, end = 0, len(text)
         while start < end and (text[start].isspace() or text[start] in _COPIED_PATH_MARKS):
@@ -83,16 +85,21 @@ def _normalize_copied_windows_path(value: str) -> str:
     return value
 
 
+def _normalize_copied_windows_path(value: str) -> str:
+    return _normalize_copied_path(value)
+
+
 def normalize_test_package_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(settings, Mapping) or set(settings) - _SETTINGS_FIELDS:
-        raise AppPackageError("测试 APP 包配置只允许 Windows 路径、Mac 包名、API 根地址和 CDP 端口")
+        raise AppPackageError("测试 APP 包配置只允许 Windows 路径、Mac 包名、Linux 路径、API 根地址和 CDP 端口")
     result = default_test_package_settings()
     result.update(settings)
-    for field in ("windows_exe_path", "macos_app_name", "api_base_url"):
+    for field in ("windows_exe_path", "macos_app_name", "linux_exe_path", "api_base_url"):
         if not isinstance(result[field], str):
             raise AppPackageError("测试 APP 包路径、包名与 API 地址必须是文本")
         result[field] = result[field].strip()
-    result["windows_exe_path"] = _normalize_copied_windows_path(result["windows_exe_path"])
+    result["windows_exe_path"] = _normalize_copied_path(result["windows_exe_path"])
+    result["linux_exe_path"] = _normalize_copied_path(result["linux_exe_path"])
     if result["macos_app_name"] not in MACOS_TEST_APP_NAMES:
         raise AppPackageError("Mac 测试 APP 包只能选择 DICloak 或 DICloak2")
     port = result["cdp_port"]
@@ -166,6 +173,8 @@ def test_package_missing_fields(settings: Mapping[str, Any], platform_name: str)
         missing.append("Windows 测试 APP 可执行文件路径")
     if platform_name == "macos" and not normalized["macos_app_name"]:
         missing.append("Mac 测试 APP 包名")
+    if platform_name == "linux" and not normalized["linux_exe_path"]:
+        missing.append("Linux 测试 APP 可执行文件路径")
     if not normalized["api_base_url"]:
         missing.append("测试服务端 API 根地址")
     return missing
@@ -199,6 +208,28 @@ def _macos_executable(app_name: str) -> Path:
         raise AppPackageError("无法确定所选 Mac 测试 APP 的可执行文件，请检查 /Applications 下的包及 Info.plist") from None
 
 
+def _linux_executable(path_value: str) -> PurePosixPath:
+    raw = _normalize_copied_path(path_value)
+    if (
+        not raw
+        or not raw.startswith("/")
+        or raw.endswith("/")
+        or "\\" in raw
+        or "\x00" in raw
+    ):
+        raise AppPackageError("Linux 测试 APP 必须填写可执行文件的绝对路径（以 / 开头），不能回退生产路径")
+    executable = PurePosixPath(raw)
+    if (
+        not executable.is_absolute()
+        or not executable.name
+        or executable.name in {".", ".."}
+        or ".." in executable.parts
+        or executable.parent == executable
+    ):
+        raise AppPackageError("Linux 测试 APP 必须填写可执行文件的绝对路径（以 / 开头），不能回退生产路径")
+    return executable
+
+
 def apply_runtime_app_profile(
     config: dict[str, Any], profile: Mapping[str, Any], *, profile_file: Path | str = "",
     platform_name: str | None = None,
@@ -206,8 +237,8 @@ def apply_runtime_app_profile(
     normalized = runtime_app_profile(profile)
     settings = normalized["settings"]
     platform_key = platform_name or current_platform()
-    if platform_key not in {"windows", "macos"}:
-        raise AppPackageError("测试 APP 包执行仅支持 Windows 本机和 macOS 远程")
+    if platform_key not in {"windows", "macos", "linux"}:
+        raise AppPackageError("测试 APP 包执行仅支持 Windows 本机、macOS 远程和 Linux 远程")
     missing = test_package_missing_fields(settings, platform_key)
     if missing:
         raise AppPackageError("测试 APP 包缺少配置：" + "、".join(missing))
@@ -215,8 +246,10 @@ def apply_runtime_app_profile(
         executable = PureWindowsPath(settings["windows_exe_path"])
         if not executable.is_absolute() or not executable.name or executable.suffix.casefold() != ".exe":
             raise AppPackageError("Windows 测试 APP 必须填写 .exe 文件的绝对路径，不能回退生产路径")
-    else:
+    elif platform_key == "macos":
         executable = _macos_executable(settings["macos_app_name"])
+    else:
+        executable = _linux_executable(settings["linux_exe_path"])
     paths = {
         "exe_path": str(executable), "executable_path": str(executable),
         "work_dir": str(executable.parent), "process_name": executable.name,
@@ -247,14 +280,27 @@ def apply_runtime_app_profile(
     # An APP profile alone must never silently reuse the base production login.
     if merged.get("_account_package_kind") != "test":
         account = merged.setdefault("account", {})
-        account.update(username="", password="", team_name="", http_api_key="")
+        account.update(
+            username="",
+            password="",
+            team_name="",
+            member_api_token="",
+            member_http_api_key="",
+            http_api_key="",
+        )
         data = merged.setdefault("test_data", {})
         api_data = data.setdefault("api_member_edit", {})
         if not isinstance(api_data, dict):
             raise AppPackageError("测试 APP 成员 API 配置必须是对象")
-        api_data.update(token="", member_id="", external_member_id="", internal_member={
-            "username": "", "password": "", "member_id": "",
-        })
+        api_data.update(
+            token="",
+            member_http_api_key="",
+            member_id="",
+            external_member_id="",
+            internal_member={
+                "username": "", "password": "", "member_id": "",
+            },
+        )
         data["case_external_member"] = {"name": "", "email": ""}
         merged["_test_package_account_profile_missing"] = True
     else:

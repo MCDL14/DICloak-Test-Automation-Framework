@@ -4,6 +4,7 @@ import json
 import re
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from core.app_config import resolve_app_config
@@ -173,7 +174,13 @@ class EnvironmentPage(BasePage):
 
         self._run_create_environment_drawer_flow(open_drawer, populate_drawer, context=f"create environment: {name}")
 
-    def create_environment_with_custom_data_sync(self, name: str, sync_items: list[str]) -> list[str]:
+    def create_environment_with_custom_data_sync(
+        self,
+        name: str,
+        sync_items: list[str],
+        *,
+        kernel_label: str | None = None,
+    ) -> list[str]:
         expected_items = self._unique_non_empty(sync_items)
 
         def open_drawer() -> None:
@@ -181,6 +188,10 @@ class EnvironmentPage(BasePage):
 
         def populate_drawer() -> list[str]:
             self.fill("environment_name_input", name)
+            if kernel_label:
+                self._expand_create_environment_fingerprint_settings()
+                self._expand_more_fingerprint_settings()
+                self._select_create_environment_kernel(kernel_label)
             self._expand_create_environment_advanced_settings()
             self._select_create_environment_data_sync_mode("自定义")
             self._set_create_environment_data_sync_options(expected_items)
@@ -196,6 +207,8 @@ class EnvironmentPage(BasePage):
         self,
         name: str,
         disabled_sync_items: list[str],
+        *,
+        kernel_label: str | None = None,
     ) -> list[str]:
         disabled_items = self._unique_non_empty(disabled_sync_items)
 
@@ -204,6 +217,10 @@ class EnvironmentPage(BasePage):
 
         def populate_drawer() -> list[str]:
             self.fill("environment_name_input", name)
+            if kernel_label:
+                self._expand_create_environment_fingerprint_settings()
+                self._expand_more_fingerprint_settings()
+                self._select_create_environment_kernel(kernel_label)
             self._expand_create_environment_advanced_settings()
             self._select_create_environment_data_sync_mode("自定义")
             self._disable_create_environment_data_sync_options(disabled_items)
@@ -220,6 +237,8 @@ class EnvironmentPage(BasePage):
         name: str,
         sync_items: list[str],
         whitelist_groups: list[str],
+        *,
+        kernel_label: str | None = None,
     ) -> tuple[list[str], list[str]]:
         expected_items = self._unique_non_empty(sync_items)
         expected_whitelist = self._unique_non_empty(whitelist_groups)
@@ -229,6 +248,10 @@ class EnvironmentPage(BasePage):
 
         def populate_drawer() -> tuple[list[str], list[str]]:
             self.fill("environment_name_input", name)
+            if kernel_label:
+                self._expand_create_environment_fingerprint_settings()
+                self._expand_more_fingerprint_settings()
+                self._select_create_environment_kernel(kernel_label)
             self._expand_create_environment_advanced_settings()
             self._select_create_environment_data_sync_mode("自定义")
             self._set_create_environment_data_sync_options(expected_items)
@@ -468,7 +491,7 @@ class EnvironmentPage(BasePage):
             if state == "closed":
                 return
             if state == "loading":
-                self._wait_for_overlay_closed()
+                self._wait_for_create_drawer_overlay_closed()
                 return
 
             time.sleep(self.CREATE_ENVIRONMENT_SECOND_SUBMIT_DELAY_SECONDS)
@@ -478,7 +501,7 @@ class EnvironmentPage(BasePage):
             if delayed_state == "closed":
                 return
             if delayed_state == "loading":
-                self._wait_for_overlay_closed()
+                self._wait_for_create_drawer_overlay_closed()
                 return
             self.cdp.click_element_by_script(self._create_environment_submit_button_script())
             second_state = self._wait_create_environment_submit_state(
@@ -487,7 +510,7 @@ class EnvironmentPage(BasePage):
             if second_state == "closed":
                 return
             if second_state == "loading":
-                self._wait_for_overlay_closed()
+                self._wait_for_create_drawer_overlay_closed()
                 return
 
             raise _CreateEnvironmentSubmitNotStarted(
@@ -817,7 +840,7 @@ class EnvironmentPage(BasePage):
                 return rect.width > 0 && rect.height > 0;
             };
             const selects = Array.from(document.querySelectorAll(__SELECT_SELECTOR__))
-                .filter(visible)
+                .filter((el) => visible(el) && !el.closest("header, .el-header, .tool-bar-ri"))
                 .map((select) => {
                     const rect = select.getBoundingClientRect();
                     return { select, rect };
@@ -850,7 +873,7 @@ class EnvironmentPage(BasePage):
                         return rect.width > 0 && rect.height > 0;
                     }};
                     const selects = Array.from(document.querySelectorAll({self.locator("select")!r}))
-                        .filter(visible)
+                        .filter((el) => visible(el) && !el.closest("header, .el-header, .tool-bar-ri"))
                         .map((select) => {{
                             const rect = select.getBoundingClientRect();
                             return {{ select, rect }};
@@ -2068,6 +2091,298 @@ class EnvironmentPage(BasePage):
             )
             return self._pid_from_open_env_request(request)
 
+    def resolve_environment_id(self, name: str) -> str:
+        """Search the environment list and resolve the matching environment profile ID."""
+        target_name = str(name or "").strip()
+        if not target_name:
+            raise ValueError("environment name must not be empty")
+        found_ids: list[str] = []
+
+        def _on_list_response(resp) -> None:
+            if resp.request.method == "POST" and "/gin/v1/env/list" in resp.url:
+                try:
+                    for row in (resp.json().get("data") or {}).get("list") or []:
+                        if str(row.get("name") or "").strip() == target_name:
+                            rid = str(row.get("id") or "").strip()
+                            if rid:
+                                found_ids.append(rid)
+                except Exception:
+                    pass
+
+        self.cdp.page.on("response", _on_list_response)
+        try:
+            self.open_list()
+            self.search_environment(target_name)
+        finally:
+            self.cdp.page.remove_listener("response", _on_list_response)
+        if not found_ids:
+            raise RuntimeError(f"未能从环境列表接口解析到环境 ID: {target_name}")
+        return found_ids[-1]
+
+    def open_environment_via_ui(
+        self,
+        name: str,
+        *,
+        kernel_family: str = "firefox",
+        expected_version_prefix: str | None = None,
+        connect_driver: bool = False,
+        close_mode: str = "ui",
+        wait_app_closed: bool = True,
+        ensure_closed_before_open: bool = False,
+        open_timeout_seconds: int | None = None,
+        close_timeout_seconds: int | None = None,
+        process_timeout_seconds: int | None = None,
+        cdp_timeout_seconds: int | None = None,
+        cdp_probe_timeout_seconds: int | None = None,
+        http_probe_timeout_seconds: int | None = None,
+        driver_timeout_seconds: float = 25,
+    ):
+        """Open an environment by clicking 「打开」 in APP UI and return a managed handle.
+
+        Symmetric to `open_environment_via_local_api`:
+            with environment_page.open_environment_via_ui(
+                env_name,
+                kernel_family="firefox",
+                expected_version_prefix="158",
+            ) as env:
+                ...
+        """
+        from core.environment_launcher import open_environment_via_ui
+
+        return open_environment_via_ui(
+            environment_page=self,
+            environment_name=name,
+            kernel_family=kernel_family,
+            expected_version_prefix=expected_version_prefix,
+            connect_driver=connect_driver,
+            close_mode=close_mode,
+            wait_app_closed=wait_app_closed,
+            ensure_closed_before_open=ensure_closed_before_open,
+            open_timeout_seconds=open_timeout_seconds,
+            close_timeout_seconds=close_timeout_seconds,
+            process_timeout_seconds=process_timeout_seconds,
+            cdp_timeout_seconds=cdp_timeout_seconds,
+            cdp_probe_timeout_seconds=cdp_probe_timeout_seconds,
+            http_probe_timeout_seconds=http_probe_timeout_seconds,
+            driver_timeout_seconds=driver_timeout_seconds,
+        )
+
+    def open_environment_via_local_api(
+        self,
+        name: str = "",
+        *,
+        profile_id: str | None = None,
+        local_api: Any = None,
+        connect_driver: bool = True,
+        expected_browser_family: str | None = None,
+        expected_version_prefix: str | None = None,
+        wait_app_closed: bool = True,
+        ensure_closed_before_open: bool = False,
+        open_timeout_seconds: float | None = None,
+        close_timeout_seconds: float | None = None,
+        process_timeout_seconds: float | None = None,
+        driver_timeout_seconds: float = 25,
+        base_url: str | None = None,
+        api_key: str | None = None,
+    ):
+        """Open an environment via DICloak Local Open API v2 and return a managed handle.
+
+        Any test case can use this with a single `with` block:
+            with environment_page.open_environment_via_local_api(env_name) as env:
+                ...
+        """
+        from core.local_open_api import open_environment_via_local_api
+
+        return open_environment_via_local_api(
+            config=self.config,
+            cdp_driver=self.cdp,
+            environment_page=self,
+            environment_name=name,
+            profile_id=profile_id,
+            local_api=local_api,
+            connect_driver=connect_driver,
+            expected_browser_family=expected_browser_family,
+            expected_version_prefix=expected_version_prefix,
+            wait_app_closed=wait_app_closed,
+            ensure_closed_before_open=ensure_closed_before_open,
+            open_timeout_seconds=open_timeout_seconds,
+            close_timeout_seconds=close_timeout_seconds,
+            process_timeout_seconds=process_timeout_seconds,
+            driver_timeout_seconds=driver_timeout_seconds,
+            base_url=base_url,
+            api_key=api_key,
+        )
+
+    def close_environment_if_open(
+        self,
+        name: str,
+        *,
+        timeout_seconds: int | None = None,
+        kernel_pid: int = 0,
+        kernel_process_timeout: int | None = None,
+        ensure_visible: bool = False,
+    ) -> None:
+        """Close the named environment in APP UI if it is currently running."""
+        from core.process import wait_for_pid_stopped
+
+        target_name = str(name or "").strip()
+        if not target_name:
+            return
+        close_timeout = timeout_seconds or config_timeout_seconds(self.config, "environment_close_seconds", 90)
+        process_timeout = kernel_process_timeout or config_timeout_seconds(self.config, "kernel_process_seconds", 90)
+        if not self.environment_visible_in_current_list(target_name):
+            if not ensure_visible:
+                return
+            self.open_list()
+            self.search_environment_without_assert(target_name)
+            if not self.environment_visible_in_current_list(target_name):
+                return
+        if self.environment_action_text(target_name) != "关闭":
+            return
+        self.click_environment_action(target_name, "关闭")
+        if kernel_pid:
+            wait_for_pid_stopped(kernel_pid, timeout_seconds=process_timeout)
+        self.wait_environment_action_text(target_name, "打开", timeout_seconds=close_timeout)
+
+    def close_environments_if_open(
+        self,
+        names: list[str],
+        *,
+        timeout_seconds: int | None = None,
+        kernel_pids: list[int] | None = None,
+        kernel_process_timeout: int | None = None,
+    ) -> None:
+        """Batch-close any currently open environments among `names`."""
+        from core.process import wait_for_pid_stopped
+
+        close_timeout = timeout_seconds or config_timeout_seconds(self.config, "environment_close_seconds", 90)
+        process_timeout = kernel_process_timeout or config_timeout_seconds(self.config, "kernel_process_seconds", 90)
+        open_names = [
+            name
+            for name in names
+            if self.environment_visible_in_current_list(name)
+            and self.environment_action_text(name) == "关闭"
+        ]
+        if not open_names:
+            return
+        self.select_environments(open_names)
+        self.click_batch_action("关闭环境")
+        self.confirm_secondary_dialog_if_present()
+        for pid in kernel_pids or []:
+            wait_for_pid_stopped(pid, timeout_seconds=process_timeout)
+        self.wait_environments_action_text(open_names, "打开", timeout_seconds=close_timeout)
+
+    def cleanup_environment_if_present(
+        self,
+        name: str,
+        *,
+        close_timeout_seconds: int | None = None,
+        kernel_process_timeout: int | None = None,
+    ) -> None:
+        """Close (if open) and delete a single environment if it exists."""
+        target_name = str(name or "").strip()
+        if not target_name:
+            return
+        self.open_list()
+        self.search_environment_without_assert(target_name)
+        if not self.environment_visible_in_current_list(target_name):
+            return
+        self.close_environment_if_open(
+            target_name,
+            timeout_seconds=close_timeout_seconds,
+            kernel_process_timeout=kernel_process_timeout,
+        )
+        self.delete_environment_from_current_list(target_name)
+        self.wait_environment_absent_in_current_list(target_name)
+
+    def cleanup_environments_by_prefix(
+        self,
+        prefix: str,
+        *,
+        close_timeout_seconds: int | None = None,
+        kernel_process_timeout: int | None = None,
+    ) -> None:
+        """Close (if open) and delete all environments matching `prefix`."""
+        target_prefix = str(prefix or "").strip()
+        if not target_prefix:
+            return
+        self.open_list()
+        self.search_environment_without_assert(target_prefix)
+        existing_names = self.environment_names_by_prefix_in_current_list(target_prefix)
+        for existing_name in existing_names:
+            self.close_environment_if_open(
+                existing_name,
+                timeout_seconds=close_timeout_seconds,
+                kernel_process_timeout=kernel_process_timeout,
+            )
+        self.delete_environments_by_prefix_from_current_list(target_prefix)
+        self.wait_no_environment_by_prefix_in_current_list(target_prefix)
+
+    def delete_environment_and_assert_absent(self, name: str) -> None:
+        """Delete the environment from the list and verify it no longer appears."""
+        from core.assertions import assert_true
+
+        self.open_list()
+        self.search_environment_without_assert(name)
+        if self.environment_visible_in_current_list(name):
+            self.delete_environment_from_current_list(name)
+        self.search_environment_without_assert(name)
+        assert_true(
+            not self.environment_visible_in_current_list(name),
+            f"环境删除后仍然存在: {name}",
+        )
+
+    def prepare_clean_firefox_environment(
+        self,
+        name: str,
+        *,
+        cleanup_prefix: str = "",
+        kernel_label: str = "Firefox",
+        version_id: str = "F158",
+        start_params: str | None = None,
+        data_sync_mode: str | None = None,
+        custom_data_sync_items: list[str] | tuple[str, ...] | None = None,
+        use_api: bool = True,
+        close_timeout_seconds: int | None = None,
+    ) -> str:
+        """Clean stale environments and create a fresh Firefox environment ready to open."""
+        from core.assertions import assert_equal
+        from core.environment_create_api import (
+            EnvironmentCreateApiClient,
+            environment_id_from_create_response,
+        )
+
+        if cleanup_prefix:
+            self.cleanup_environments_by_prefix(cleanup_prefix, close_timeout_seconds=close_timeout_seconds)
+        else:
+            self.cleanup_environment_if_present(name, close_timeout_seconds=close_timeout_seconds)
+
+        created_id = ""
+        if use_api:
+            api = EnvironmentCreateApiClient(self.cdp)
+            response = api.create_environment(
+                name=name,
+                browser_version_id=version_id,
+                browser="FIREFOX",
+                start_params=start_params,
+                data_sync_mode=data_sync_mode,
+                custom_data_sync_items=custom_data_sync_items,
+                resolve_default_group=True,
+            )
+            created_id = environment_id_from_create_response(response)
+            self.open_list()
+            self.search_environment(name)
+        else:
+            self.create_environment_with_kernel(name, kernel_label)
+
+        self.wait_environment_visible_in_current_list(name)
+        assert_equal(
+            self.environment_action_text(name),
+            "打开",
+            f"新建火狐环境未处于可打开状态: {name}",
+        )
+        return created_id or self.resolve_environment_id(name)
+
     def edit_environment_name_by_serial(self, serial: str, new_name: str) -> None:
         self.click_environment_more_by_serial(serial)
         self.click_visible_dropdown_item("编辑")
@@ -2234,14 +2549,17 @@ class EnvironmentPage(BasePage):
         self,
         expected_count: int,
         timeout_seconds: int | None = None,
+        *,
+        process_name: str | None = None,
     ) -> list[int]:
         timeout_seconds = timeout_seconds or config_timeout_seconds(self.config, "environment_open_seconds", 90)
-        process_name = str(
-            self.config.get("test_data", {})
+        resolved_process_name = str(
+            process_name
+            or self.config.get("test_data", {})
             .get("kernel_integrity", {})
             .get("browser_process_name", resolve_app_config(self.config).browser_process_name)
         )
-        existing_pids = set(main_process_ids(process_name))
+        existing_pids = set(main_process_ids(resolved_process_name))
         requests = self.cdp.click_element_by_script_and_collect_requests(
             script=self._batch_action_element_script("打开环境"),
             url_contains="/open_env",
@@ -2255,7 +2573,7 @@ class EnvironmentPage(BasePage):
             return pids[:expected_count]
         # 部分批量打开请求不经过当前 CDP page 事件；此时用点击前后的内核主进程 PID 差集兜底。
         fallback_pids = wait_for_new_main_process_ids(
-            process_name,
+            resolved_process_name,
             existing_pids,
             expected_count=expected_count,
             timeout_seconds=timeout_seconds,
@@ -6648,8 +6966,23 @@ class EnvironmentPage(BasePage):
             )
         )
 
-    def _wait_for_overlay_closed(self) -> None:
-        deadline = time.time() + config_timeout_seconds(self.config, "page_seconds", 10)
+    def _wait_for_create_drawer_overlay_closed(self) -> None:
+        previous = getattr(self, "_overlay_close_min_seconds", 0.0)
+        self._overlay_close_min_seconds = 25.0
+        try:
+            self._wait_for_overlay_closed()
+        finally:
+            self._overlay_close_min_seconds = previous
+
+    def _wait_for_overlay_closed(self, timeout_seconds: float | None = None) -> None:
+        base_seconds = config_timeout_seconds(getattr(self, "config", None), "page_seconds", 10)
+        min_seconds = float(getattr(self, "_overlay_close_min_seconds", 0.0) or 0.0)
+        wait_seconds = (
+            float(timeout_seconds)
+            if timeout_seconds is not None
+            else max(float(base_seconds), min_seconds)
+        )
+        deadline = time.time() + wait_seconds
         while time.time() < deadline:
             visible_overlay_count = self.cdp.evaluate(
                 """

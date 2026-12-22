@@ -95,6 +95,69 @@ class ExtensionGroupEditTests(unittest.TestCase):
         self.assertEqual(status_value, "启用状态")
         self.assertEqual(search_value, "Cookie-Editor")
 
+    def test_list_filter_and_market_search_ignore_test_package_header_select(self) -> None:
+        test_package_html = """
+        <html>
+          <body>
+            <div id="app">
+              <header class="el-header" style="display:flex; width:1200px; height:60px;">
+                <div class="tool-bar-ri">
+                  <div class="header-icon">
+                    <div class="el-select" style="width:200px; height:40px;">
+                      <div class="el-select__wrapper">
+                        <input readonly class="el-select__input" value="" style="width:120px; height:32px;">
+                        <div class="el-select__placeholder"><span>请求地址 test</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </header>
+              <main class="el-main" style="display:block; width:1200px; height:600px;">
+                <div>扩展名称</div>
+                <div class="el-select" style="width:180px; height:40px;">
+                  <div class="el-select__wrapper">
+                    <div class="el-select__placeholder"><span>扩展分组01</span></div>
+                    <i class="el-select__clear"></i>
+                  </div>
+                </div>
+                <div class="el-select" style="width:180px; height:40px;">
+                  <div class="el-select__wrapper">
+                    <div class="el-select__placeholder"><span>启用状态</span></div>
+                  </div>
+                </div>
+                <input id="market-name-input" class="el-input__inner" placeholder="扩展名称" style="width:200px; height:40px;">
+                <div class="el-pagination" style="display:flex; width:300px; height:32px;">
+                  <div class="el-select" style="width:100px; height:28px;">
+                    <div class="el-select__wrapper"><span>10条/页</span></div>
+                  </div>
+                </div>
+              </main>
+            </div>
+          </body>
+        </html>
+        """
+        with _playwright_page() as browser_page:
+            browser_page.set_content(test_package_html)
+            page = ExtensionPage(cdp_driver=None, config={})
+
+            self.assertEqual(browser_page.evaluate(page._list_filter_value_script(0)), "扩展分组01")
+            self.assertEqual(browser_page.evaluate(page._list_filter_value_script(1)), "启用状态")
+            self.assertEqual(browser_page.evaluate(page._list_filter_value_script(2)), "")
+
+            market_input_id = browser_page.evaluate(
+                f"() => {{ const el = ({page._market_search_input_script('扩展名称')})(); return el ? el.id : null; }}"
+            )
+            self.assertEqual(market_input_id, "market-name-input")
+
+            # Also verify production-package DOM (no header select) keeps exact same behavior.
+            browser_page.set_content(EXTENSION_GROUP_HTML)
+            self.assertEqual(browser_page.evaluate(page._list_filter_value_script(0)), "扩展分组01")
+            self.assertEqual(browser_page.evaluate(page._list_filter_value_script(1)), "启用状态")
+            prod_input_placeholder = browser_page.evaluate(
+                f"() => {{ const el = ({page._market_search_input_script('扩展名称')})(); return el ? el.placeholder : null; }}"
+            )
+            self.assertEqual(prod_input_placeholder, "扩展名称")
+
     def test_append_dialog_group_preserves_existing_groups(self) -> None:
         with (
             mock.patch.object(

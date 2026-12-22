@@ -241,6 +241,164 @@ class BatchImportSubmitTests(unittest.TestCase):
             ["close-result-error", "press-Escape-error", "close-drawer"],
         )
 
+    def test_wait_batch_import_drawer_ready_waits_for_loading_and_numeric_select(self) -> None:
+        states = [
+            {"visible": True, "hasFileInput": True, "loadingCount": 2, "hasUnresolvedNumericSelect": False},
+            {"visible": True, "hasFileInput": True, "loadingCount": 0, "hasUnresolvedNumericSelect": True},
+            {"visible": True, "hasFileInput": True, "loadingCount": 0, "hasUnresolvedNumericSelect": False},
+            {"visible": True, "hasFileInput": True, "loadingCount": 0, "hasUnresolvedNumericSelect": False},
+        ]
+
+        class _DrawerReadyProbe(ImportPage):
+            BATCH_IMPORT_DRAWER_POLL_SECONDS = 0
+
+            def __init__(self) -> None:
+                self.config = {}
+                self.read_count = 0
+
+            def _batch_import_drawer_ready_state(self) -> dict:
+                idx = min(self.read_count, len(states) - 1)
+                self.read_count += 1
+                return states[idx]
+
+        page = _DrawerReadyProbe()
+        with patch("pages.import_page.time.sleep", return_value=None):
+            page._wait_batch_import_drawer_ready()
+
+        self.assertEqual(page.read_count, 4)
+
+    def test_choose_import_file_clears_and_reuploads_when_drawer_refresh_wipes_file(self) -> None:
+        class _UploadResetProbe(ImportPage):
+            BATCH_IMPORT_UPLOAD_RETRIES = 2
+            BATCH_IMPORT_FILE_SETTLE_SECONDS = 0.2
+            BATCH_IMPORT_DRAWER_POLL_SECONDS = 0
+
+            def __init__(self) -> None:
+                self.config = {}
+                self.calls: list[object] = []
+                self.stable_results = [False, True]
+
+            def _wait_batch_import_drawer_ready(self) -> None:
+                self.calls.append("wait-drawer-ready")
+
+            def _set_import_file_input(self, file_path: Path, *, clear_first: bool = False) -> None:
+                self.calls.append(("set-input", file_path.name, clear_first))
+
+            def _wait_import_file_uploaded(self, file_name: str) -> None:
+                self.calls.append(("wait-uploaded", file_name))
+
+            def _confirm_import_file_stable(self, file_name: str) -> bool:
+                result = self.stable_results.pop(0)
+                self.calls.append(("confirm-stable", file_name, result))
+                return result
+
+        page = _UploadResetProbe()
+        page.choose_import_file("test_data/import/自动化-导入环境.xlsx")
+
+        self.assertEqual(page._selected_import_file, Path("test_data/import/自动化-导入环境.xlsx"))
+        self.assertEqual(
+            page.calls,
+            [
+                "wait-drawer-ready",
+                ("set-input", "自动化-导入环境.xlsx", False),
+                ("wait-uploaded", "自动化-导入环境.xlsx"),
+                ("confirm-stable", "自动化-导入环境.xlsx", False),
+                "wait-drawer-ready",
+                ("set-input", "自动化-导入环境.xlsx", True),
+                ("wait-uploaded", "自动化-导入环境.xlsx"),
+                ("confirm-stable", "自动化-导入环境.xlsx", True),
+            ],
+        )
+
+    def test_submit_reuploads_file_before_confirm_if_wiped_before_click(self) -> None:
+        class _PreSubmitGuardProbe(_BatchImportSubmitProbe):
+            def __init__(self) -> None:
+                super().__init__(["loading"])
+                self._selected_import_file = Path("自动化-导入环境.xlsx")
+                self.file_shown = False
+
+            def _is_import_file_uploaded(self, file_name: str) -> bool:
+                self.calls.append(("check-file", file_name, self.file_shown))
+                return self.file_shown
+
+            def choose_import_file(self, file_path: str | Path) -> None:
+                self.calls.append(("reupload", Path(file_path).name))
+                self.file_shown = True
+
+        page = _PreSubmitGuardProbe()
+        page._submit_active_batch_import_drawer()
+
+        self.assertEqual(
+            page.calls,
+            [
+                ("check-file", "自动化-导入环境.xlsx", False),
+                ("reupload", "自动化-导入环境.xlsx"),
+                ("click", "button:确定"),
+                ("wait-state", 3),
+            ],
+        )
+
+    def test_drawer_ready_and_file_uploaded_scripts_in_real_dom(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as exc:
+            self.skipTest(f"playwright not installed: {exc}")
+
+        loading_html = """
+        <html><body>
+          <div class="el-drawer" style="display:block; width:700px; height:600px;">
+            <div>批量导入</div>
+            <div class="el-loading-mask" style="display:block; width:100px; height:100px;"></div>
+            <input type="file" name="file">
+            <div class="el-select" style="display:inline-block; width:160px; height:36px;">2115339041253519361</div>
+            <div>将文件拖至此处 或点击上传</div>
+          </div>
+        </body></html>
+        """
+        ready_html = """
+        <html><body>
+          <div class="el-drawer" style="display:block; width:700px; height:600px;">
+            <div>批量导入</div>
+            <input type="file" name="file">
+            <div class="el-select" style="display:inline-block; width:160px; height:36px;">未分组 (3个扩展)</div>
+            <div>自动化-导入环境.xlsx 重新上传</div>
+          </div>
+        </body></html>
+        """
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                browser_page = browser.new_page(viewport={"width": 1000, "height": 800})
+                page = ImportPage(cdp_driver=None, config={})
+
+                browser_page.set_content(loading_html)
+                loading_state = browser_page.evaluate(page._batch_import_drawer_ready_state_script())
+                self.assertEqual(
+                    loading_state,
+                    {
+                        "visible": True,
+                        "hasFileInput": True,
+                        "loadingCount": 1,
+                        "hasUnresolvedNumericSelect": True,
+                    },
+                )
+                self.assertFalse(browser_page.evaluate(page._import_file_uploaded_script("自动化-导入环境.xlsx")))
+
+                browser_page.set_content(ready_html)
+                ready_state = browser_page.evaluate(page._batch_import_drawer_ready_state_script())
+                self.assertEqual(
+                    ready_state,
+                    {
+                        "visible": True,
+                        "hasFileInput": True,
+                        "loadingCount": 0,
+                        "hasUnresolvedNumericSelect": False,
+                    },
+                )
+                self.assertTrue(browser_page.evaluate(page._import_file_uploaded_script("自动化-导入环境.xlsx")))
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

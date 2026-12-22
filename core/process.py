@@ -243,7 +243,7 @@ def _windows_main_process_ids(process_name: str) -> list[int]:
         "-Command",
         (
             f"Get-CimInstance Win32_Process -Filter \"Name = '{safe_name}'\" | "
-            "Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '\\s--type=' } | "
+            "Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '\\s--type=' -and $_.CommandLine -notmatch '\\s-contentproc\\b' } | "
             "Select-Object -ExpandProperty ProcessId"
         ),
     ]
@@ -422,7 +422,7 @@ def _psutil_command_line(process) -> str:
 
 
 def _is_main_process_command_line(command_line: str) -> bool:
-    return bool(command_line) and not re.search(r"\s--type=", command_line)
+    return bool(command_line) and not re.search(r"(?:\s--type=|\s-contentproc\b)", command_line)
 
 
 def _executable_path_from_command_line(command_line: str, require_windows_exe: bool = False) -> str:
@@ -466,3 +466,39 @@ def _connection_local_port(connection) -> int:
     if isinstance(local_address, tuple) and len(local_address) >= 2 and isinstance(local_address[1], int):
         return local_address[1]
     return 0
+
+
+def terminate_processes(
+    process_name: str,
+    *,
+    pids: set[int] | None = None,
+    timeout_seconds: int = 30,
+) -> None:
+    """Terminate a helper tool process (by captured PIDs or process name) and wait for exit."""
+    target_pids = sorted(pid for pid in (pids or set()) if pid > 0)
+    if is_windows():
+        if target_pids:
+            for pid in target_pids:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+        if is_process_running(process_name):
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/IM", process_name],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+    elif psutil is not None:
+        for pid in target_pids:
+            try:
+                psutil.Process(pid).terminate()
+            except (psutil.Error, OSError):
+                pass
+    if not wait_for_process_stopped(process_name, timeout_seconds=timeout_seconds):
+        raise AssertionError(f"process did not stop: {process_name}")

@@ -44,6 +44,7 @@ def default_account_groups(
                 "member_id": "",
             },
             "member_api_token": "",
+            "member_http_api_key": "",
             "http_api_key": "",
         }
         for index, slot in enumerate(ACCOUNT_GROUP_SLOTS, start=1)
@@ -76,7 +77,8 @@ def default_account_groups(
                 "password": internal.get("password", api_data.get("internal_password", "")),
                 "member_id": internal.get("member_id", api_data.get("internal_member_id", "")),
             },
-            "member_api_token": api_data.get("token", ""),
+            "member_api_token": account.get("member_api_token", ""),
+            "member_http_api_key": api_data.get("member_http_api_key", api_data.get("token", "")),
             "http_api_key": account.get("http_api_key", ""),
         },
         slot="group_1",
@@ -180,6 +182,7 @@ def normalize_account_group(
             "member_id": str(internal_member.get("member_id", "") or "").strip(),
         },
         "member_api_token": str(group.get("member_api_token", "") or "").strip(),
+        "member_http_api_key": str(group.get("member_http_api_key", "") or "").strip(),
         "http_api_key": str(group.get("http_api_key", "") or "").strip(),
     }
 
@@ -197,6 +200,7 @@ def account_group_missing_fields(
     require_internal: bool = False,
     require_member_ids: bool = False,
     require_member_api: bool = False,
+    require_open_api_token: bool = False,
     require_case_external: bool = False,
     require_http_api: bool = False,
 ) -> list[str]:
@@ -231,11 +235,9 @@ def account_group_missing_fields(
             ]
         )
     if require_member_api:
-        required.extend(
-            [
-                ("成员 Open API token", normalized["member_api_token"]),
-            ]
-        )
+        required.append(("成员HTTP API key", normalized["member_http_api_key"]))
+    if require_open_api_token:
+        required.append(("成员 Open API token", normalized["member_api_token"]))
     if require_http_api:
         required.append(("Http API 密钥", normalized["http_api_key"]))
     return [label for label, value in required if not str(value or "").strip()]
@@ -302,6 +304,7 @@ def runtime_account_profile(
         "case_external_member": deepcopy(normalized["case_external_member"]),
         "internal_member": deepcopy(normalized["internal_member"]),
         "member_api_token": normalized["member_api_token"],
+        "member_http_api_key": normalized["member_http_api_key"],
         "http_api_key": normalized["http_api_key"],
     }
     if kind == "test":
@@ -343,6 +346,8 @@ def apply_runtime_account_profile(
             "username": automation_account["username"],
             "password": automation_account["password"],
             "team_name": automation_account["team_name"],
+            "member_api_token": normalized["member_api_token"],
+            "member_http_api_key": normalized["member_http_api_key"],
             "http_api_key": normalized["http_api_key"],
         }
     )
@@ -353,7 +358,8 @@ def apply_runtime_account_profile(
     api_data.update(
         {
             "external_member_id": automation_account["member_id"],
-            "token": normalized["member_api_token"],
+            "token": normalized["member_http_api_key"],
+            "member_http_api_key": normalized["member_http_api_key"],
             "internal_member": deepcopy(internal_member),
         }
     )

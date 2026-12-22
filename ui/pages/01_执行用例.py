@@ -119,6 +119,32 @@ _MEMBER_API_CASE_MARKERS = (
 _HTTP_API_CASE_MARKERS = (
     ".test_29_new_environment_cookie_persistence.",
 )
+_LOCAL_OPEN_API_CASE_MARKERS = (
+    "tests.p0.firefox_kernel.test_01_",
+    "tests.p0.firefox_kernel.test_04_",
+    "tests.p0.firefox_kernel.test_05_",
+    "tests.p0.firefox_kernel.test_06_",
+    "tests.p0.firefox_kernel.test_07_",
+    "tests.p0.firefox_kernel.test_08_",
+    "tests.p0.firefox_kernel.test_09_",
+    "tests.p0.firefox_kernel.test_10_",
+    "tests.p0.firefox_kernel.test_11_",
+    "tests.p0.firefox_kernel.test_12_",
+    "tests.p0.firefox_kernel.test_13_",
+    "tests.p0.firefox_kernel.test_14_",
+    "tests.p0.firefox_kernel.test_15_",
+    "tests.p0.firefox_kernel.test_16_",
+    "tests.p0.firefox_kernel.test_17_",
+    "tests.p0.firefox_kernel.test_18_",
+    "tests.p0.firefox_kernel.test_19_",
+    "tests.p0.firefox_kernel.test_20_",
+    "tests.p0.firefox_kernel.test_21_",
+    "tests.p0.firefox_kernel.test_22_",
+    "tests.p0.firefox_kernel.test_23_",
+    "tests.p0.firefox_kernel.test_24_",
+    "tests.p0.firefox_kernel.test_25_",
+    "tests.p0.firefox_kernel.test_26_",
+)
 _INTERNAL_ACCOUNT_CASE_MARKERS = (
     ".test_08_filter_member_login_account_email.",
     ".test_11_no_edit_permission_member.",
@@ -361,11 +387,16 @@ def _account_group_options() -> dict[str, str]:
     return result
 
 
-def _selected_account_requirements(case_ids: list[str]) -> tuple[bool, bool, bool, bool, bool]:
+def _selected_account_requirements(case_ids: list[str]) -> tuple[bool, bool, bool, bool, bool, bool]:
     require_member_api = any(
         marker in case_id
         for case_id in case_ids
         for marker in _MEMBER_API_CASE_MARKERS
+    )
+    require_open_api_token = any(
+        marker in case_id
+        for case_id in case_ids
+        for marker in _LOCAL_OPEN_API_CASE_MARKERS
     )
     require_internal = require_member_api or any(
         marker in case_id
@@ -387,7 +418,14 @@ def _selected_account_requirements(case_ids: list[str]) -> tuple[bool, bool, boo
         for case_id in case_ids
         for marker in _HTTP_API_CASE_MARKERS
     )
-    return require_internal, require_member_ids, require_member_api, require_case_external, require_http_api
+    return (
+        require_internal,
+        require_member_ids,
+        require_member_api,
+        require_case_external,
+        require_http_api,
+        require_open_api_token,
+    )
 
 # 按模块分组
 by_module: dict[str, list[dict]] = defaultdict(list)
@@ -673,6 +711,16 @@ def _case_progress_log_relevant(line: str) -> bool:
     )
 
 
+def _is_macos_remote_platform(platform_value: object) -> bool:
+    normalized = str(platform_value or "").strip().lower()
+    return normalized in {"mac", "macos", "darwin", "macos-arm64"} or normalized.startswith("macos-")
+
+
+def _is_linux_remote_platform(platform_value: object) -> bool:
+    normalized = str(platform_value or "").strip().lower()
+    return normalized in {"linux", "ubuntu", "debian"} or normalized.startswith("linux-")
+
+
 def _progress_platforms_for_run(execution_mode: str, remote_scope: str) -> tuple[list[str], str, bool]:
     if execution_mode == "远程节点" and remote_scope == "precheck":
         return [], "远程", False
@@ -884,6 +932,7 @@ selected_count = len(selected_ids)
     require_member_api,
     require_case_external,
     require_http_api,
+    require_open_api_token,
 ) = _selected_account_requirements(selected_ids)
 account_group_options = _account_group_options()
 account_group_labels = list(account_group_options)
@@ -969,12 +1018,19 @@ with st.sidebar:
     is_test_package = execution_location == "测试 APP 包"
     package_kind = "test" if is_test_package else "production"
     execution_mode = execution_location
+    test_remote_platform = "macos"
     if is_test_package:
         target_label = st.radio(
-            "测试包运行位置", ["Windows 本机", "Mac 远程", "双端同步"],
+            "测试包运行位置", ["Windows 本机", "Mac 远程", "Linux 远程", "双端同步"],
             key="test_package_execution_target", horizontal=True,
         )
-        execution_mode = {"Windows 本机": "本机", "Mac 远程": "远程节点", "双端同步": "本机 + Mac 远程"}[target_label]
+        execution_mode = {
+            "Windows 本机": "本机",
+            "Mac 远程": "远程节点",
+            "Linux 远程": "远程节点",
+            "双端同步": "本机 + Mac 远程",
+        }[target_label]
+        test_remote_platform = "linux" if target_label == "Linux 远程" else "macos"
         try:
             package_settings = load_test_package_settings(_PROJECT_ROOT / TEST_PACKAGE_SETTINGS_PATH)
             current_accounts_path = _PROJECT_ROOT / TEST_ACCOUNT_GROUPS_PATH
@@ -989,7 +1045,7 @@ with st.sidebar:
         if execution_mode in {"本机", "本机 + Mac 远程"}:
             package_missing.extend(test_package_missing_fields(package_settings, "windows"))
         if execution_mode in {"远程节点", "本机 + Mac 远程"}:
-            package_missing.extend(test_package_missing_fields(package_settings, "macos"))
+            package_missing.extend(test_package_missing_fields(package_settings, test_remote_platform))
         st.warning("当前仅执行测试 APP 包；使用独立测试账号、请求地址和 CDP 端口。")
         if st.button("配置测试包及两组账号", key="open_test_package_settings"):
             st.session_state["account_package_scope"] = "测试 APP 包"
@@ -1070,6 +1126,7 @@ with st.sidebar:
         require_internal=require_internal_account,
         require_member_ids=require_member_ids,
         require_member_api=require_member_api,
+        require_open_api_token=require_open_api_token,
         require_case_external=require_case_external,
         require_http_api=require_http_api,
     )
@@ -1078,6 +1135,7 @@ with st.sidebar:
         require_internal=require_internal_account,
         require_member_ids=require_member_ids,
         require_member_api=require_member_api,
+        require_open_api_token=require_open_api_token,
         require_case_external=require_case_external,
         require_http_api=require_http_api,
     )
@@ -1096,11 +1154,17 @@ if execution_mode in {"远程节点", "本机 + Mac 远程"}:
     except Exception as exc:
         remote_hosts = []
         st.error(f"远程节点配置读取失败：{exc}")
-    if execution_mode == "本机 + Mac 远程" or is_test_package:
+    if execution_mode == "本机 + Mac 远程" or (is_test_package and test_remote_platform == "macos"):
         remote_hosts = [
             host
             for host in remote_hosts
-            if str(host.get("platform", "")).strip().lower() in {"mac", "macos", "darwin", "macos-arm64"}
+            if _is_macos_remote_platform(host.get("platform", ""))
+        ]
+    elif is_test_package and test_remote_platform == "linux":
+        remote_hosts = [
+            host
+            for host in remote_hosts
+            if _is_linux_remote_platform(host.get("platform", ""))
         ]
 
     host_labels = [

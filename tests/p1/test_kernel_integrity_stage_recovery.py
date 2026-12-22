@@ -20,11 +20,12 @@ class KernelDownloadDiscoveryTests(unittest.TestCase):
         suite = runner._prioritize_suite(runner._build_suite(level="p0", module=None, case=None))
         ids = [case.id() for case in runner._iter_tests(suite)]
 
-        self.assertEqual(len(ids), 101)
+        self.assertEqual(len(ids), 127)
         self.assertTrue(ids[0].endswith("TestDownload142Kernel.test_download_142_kernel_and_verify_environment"))
         self.assertTrue(ids[1].endswith("TestDownload152Kernel.test_download_152_kernel_and_verify_environment"))
         self.assertFalse(any("test_01_kernel_integrity" in case_id for case_id in ids))
         self.assertFalse(any("134_kernel" in case_id for case_id in ids))
+        self.assertFalse(any("disable_packet_capture_software" in case_id for case_id in ids))
 
 
 if __name__ == "__main__":

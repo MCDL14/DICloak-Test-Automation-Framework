@@ -40,7 +40,9 @@ def _group(name: str, suffix: str) -> dict:
                                "team_name": f"team-{suffix}", "member_id": f"id-{suffix}"},
         "case_external_member": {"name": f"member-{suffix}", "email": f"member-{suffix}@example.invalid"},
         "internal_member": {"username": f"internal-{suffix}", "password": f"fake-internal-{suffix}", "member_id": f"internal-id-{suffix}"},
-        "member_api_token": f"fake-token-{suffix}", "http_api_key": f"fake-http-key-{suffix}",
+        "member_api_token": f"fake-token-{suffix}",
+        "member_http_api_key": f"fake-member-http-key-{suffix}",
+        "http_api_key": f"fake-http-key-{suffix}",
     }
 
 
@@ -116,6 +118,7 @@ class TestPackageAccountIsolationTests(unittest.TestCase):
             self.assertEqual(group["case_external_member"], {"name": "", "email": ""})
             self.assertTrue(all(value == "" for value in group["internal_member"].values()))
             self.assertEqual(group["member_api_token"], "")
+            self.assertEqual(group["member_http_api_key"], "")
             self.assertEqual(group["http_api_key"], "")
 
     def test_test_account_file_and_runtime_marker_are_independent(self) -> None:
@@ -203,7 +206,9 @@ class TestPackageUiTests(unittest.TestCase):
         self.stack.enter_context(mock.patch("core.app_packages.save_test_package_settings", side_effect=save_settings))
         self.stack.enter_context(mock.patch("streamlit_runner.discover_cases", return_value=[copy.deepcopy(CASE)]))
         hosts = [
-            {"name": "fake-linux", "platform": "linux", "host": "linux.invalid", "port": "22", "username": "tester"},
+            {"name": "fake-linux", "platform": "linux", "host": "linux.invalid", "port": "22", "username": "tester",
+             "project_dir": "/home/tester/project", "python": "python", "config": "config/config.yaml",
+             "auth": "SSH key", "sync_enabled": "是", "venv_activate": ".venv/bin/activate"},
             {"name": "fake-mac", "platform": "macos", "host": "mac.invalid", "port": "22", "username": "tester",
              "project_dir": "/Users/tester/project", "python": "python3", "config": "config/config.macos.yaml",
              "auth": "SSH key", "sync_enabled": "是", "venv_activate": ".venv/bin/activate"},
@@ -274,6 +279,7 @@ class TestPackageUiTests(unittest.TestCase):
         self.assertEqual(app.text_input(key="test_package_windows_exe_path").value, "")
         self.assertEqual(app.text_input(key="test_package_api_base_url").value, "http://gin-server-test.dicloak.com")
         self.assertEqual(app.selectbox(key="test_package_macos_app_name").options, ["DICloak", "DICloak2"])
+        self.assertEqual(app.text_input(key="test_package_linux_exe_path").value, "/opt/DICloak/dicloak")
         self.assertEqual(app.number_input(key="test_package_cdp_port").value, 9223)
 
     def test_test_package_settings_save_does_not_save_accounts_or_production(self) -> None:
@@ -282,12 +288,19 @@ class TestPackageUiTests(unittest.TestCase):
         app.text_input(key="test_package_windows_exe_path").input("C:/Disposable/DICloak.exe")
         app.text_input(key="test_package_api_base_url").input("http://alternate-test.example.invalid")
         app.selectbox(key="test_package_macos_app_name").select("DICloak")
+        app.text_input(key="test_package_linux_exe_path").input("/opt/DICloak-test/dicloak")
         app.number_input(key="test_package_cdp_port").set_value(9333)
         self._button(app, "保存测试包运行配置").click().run(timeout=20)
         self._no_errors(app)
         path, settings = self.saved_settings[-1]
         self.assertEqual(path.name, "test_app_package.yaml")
-        self.assertEqual(settings, {"windows_exe_path": "C:/Disposable/DICloak.exe", "api_base_url": "http://alternate-test.example.invalid", "macos_app_name": "DICloak", "cdp_port": 9333})
+        self.assertEqual(settings, {
+            "windows_exe_path": "C:/Disposable/DICloak.exe",
+            "api_base_url": "http://alternate-test.example.invalid",
+            "macos_app_name": "DICloak",
+            "linux_exe_path": "/opt/DICloak-test/dicloak",
+            "cdp_port": 9333,
+        })
         self.assertEqual(self.saved_accounts, [])
 
     def test_test_account_save_target_and_return_to_production_are_isolated(self) -> None:
@@ -296,6 +309,7 @@ class TestPackageUiTests(unittest.TestCase):
         app.radio(key="account_package_scope").set_value("测试 APP 包").run(timeout=20)
         app.text_input(key="test_package_group_1_external_username").input("new-test@example.invalid")
         app.text_input(key="test_package_group_1_external_password").input("new-fake-password")
+        app.text_input(key="test_package_group_1_member_http_api_key").input("new-fake-member-http-key")
         app.text_input(key="test_package_group_1_http_api_key").input("new-fake-http-key")
         self._button(app, "保存两个账号组").click().run(timeout=20)
         self._no_errors(app)
@@ -303,10 +317,12 @@ class TestPackageUiTests(unittest.TestCase):
         self.assertEqual(path.name, "account_groups.test.yaml")
         self.assertEqual(kind, "test")
         self.assertEqual(groups["group_1"]["automation_account"]["username"], "new-test@example.invalid")
+        self.assertEqual(groups["group_1"]["member_http_api_key"], "new-fake-member-http-key")
         self.assertEqual(self.production, original_production)
         app.radio(key="account_package_scope").set_value("生产 APP 包").run(timeout=20)
         self._no_errors(app)
         self.assertEqual(app.text_input(key="group_1_external_username").value, original_production["group_1"]["automation_account"]["username"])
+        self.assertEqual(app.text_input(key="group_1_member_http_api_key").value, original_production["group_1"]["member_http_api_key"])
         self.assertEqual(app.text_input(key="group_1_http_api_key").value, original_production["group_1"]["http_api_key"])
 
     def test_windows_test_execution_disabled_without_explicit_path(self) -> None:
@@ -335,19 +351,29 @@ class TestPackageUiTests(unittest.TestCase):
         self.assertTrue(any("主账号" in str(error.value) for error in app.error))
         self.assertEqual(_CapturedExecutionThread.records, [])
 
-    def test_all_test_targets_render_machine_specific_controls_and_mac_only_nodes(self) -> None:
+    def test_all_test_targets_render_machine_specific_controls_and_platform_filtered_nodes(self) -> None:
         app = self._test_execution()
-        self.assertEqual(app.radio(key="test_package_execution_target").options, ["Windows 本机", "Mac 远程", "双端同步"])
+        self.assertEqual(
+            app.radio(key="test_package_execution_target").options,
+            ["Windows 本机", "Mac 远程", "Linux 远程", "双端同步"],
+        )
         self.assertFalse(self._run_button(app).disabled)
         app.radio(key="test_package_execution_target").set_value("Mac 远程").run(timeout=20)
         self._no_errors(app)
         node = next(element for element in app.selectbox if element.label == "远程节点")
         self.assertEqual(node.options, ["fake-mac (macos)"])
         self.assertIn("预检", self._run_button(app).label)
+        app.radio(key="test_package_execution_target").set_value("Linux 远程").run(timeout=20)
+        self._no_errors(app)
+        linux_node = next(element for element in app.selectbox if element.label == "远程节点")
+        self.assertEqual(linux_node.options, ["fake-linux (linux)"])
+        self.assertIn("预检", self._run_button(app).label)
         app.radio(key="test_package_execution_target").set_value("双端同步").run(timeout=20)
         self._no_errors(app)
         self.assertEqual(app.selectbox(key="test_package_dual_local_group").label, "Windows 本机账号组")
         self.assertEqual(app.selectbox(key="test_package_dual_remote_group").label, "macOS 远程账号组")
+        dual_node = next(element for element in app.selectbox if element.label == "远程节点")
+        self.assertEqual(dual_node.options, ["fake-mac (macos)"])
         self.assertFalse(self._run_button(app).disabled)
 
     def test_windows_execution_captures_test_profile_without_starting_executor(self) -> None:
@@ -402,6 +428,75 @@ class TestPackageUiTests(unittest.TestCase):
         self.assertEqual(thread.args[1], "precheck")
         self.assertIsNone(thread.kwargs["account_profile"])
         self.assertEqual(thread.kwargs["app_profile"]["settings"]["macos_app_name"], "DICloak2")
+
+    def test_linux_precheck_and_cases_work_without_windows_path_and_block_blank_linux_path(self) -> None:
+        app = self._test_execution(valid_accounts=False, windows_path="")
+        app.radio(key="test_package_execution_target").set_value("Linux 远程").run(timeout=20)
+        self._no_errors(app)
+        self.assertFalse(self._run_button(app).disabled)
+        self._run_button(app).click().run(timeout=20)
+        self._no_errors(app)
+        thread = _CapturedExecutionThread.records[-1]
+        self.assertEqual(thread.target.__name__, "run_remote_cli")
+        self.assertEqual(thread.args[0], "fake-linux")
+        self.assertEqual(thread.args[1], "precheck")
+        self.assertIsNone(thread.kwargs["account_profile"])
+        self.assertEqual(thread.kwargs["app_profile"]["settings"]["linux_exe_path"], "/opt/DICloak/dicloak")
+
+        app2 = self._test_execution(valid_accounts=True, windows_path="")
+        app2.radio(key="test_package_execution_target").set_value("Linux 远程").run(timeout=20)
+        self._button(app2, "执行用例").click().run(timeout=20)
+        self._no_errors(app2)
+        self.assertFalse(self._run_button(app2).disabled)
+        self._run_button(app2).click().run(timeout=20)
+        self._no_errors(app2)
+        case_thread = _CapturedExecutionThread.records[-1]
+        self.assertEqual(case_thread.target.__name__, "run_remote_cli")
+        self.assertEqual(case_thread.args[0], "fake-linux")
+        self.assertEqual(case_thread.args[1], "cases")
+        self.assertEqual(case_thread.kwargs["app_profile"]["package_kind"], "test")
+        self.assertEqual(case_thread.kwargs["account_profile"]["package_kind"], "test")
+
+        self.settings["linux_exe_path"] = ""
+        app3 = self._test_execution(valid_accounts=True, windows_path="C:/Disposable Test APP/DICloak.exe")
+        self.assertFalse(self._run_button(app3).disabled)
+        app3.radio(key="test_package_execution_target").set_value("Linux 远程").run(timeout=20)
+        self._no_errors(app3)
+        self.assertTrue(self._run_button(app3).disabled)
+        self.assertTrue(any("Linux 测试 APP 可执行文件路径" in str(error.value) for error in app3.error))
+
+    def test_production_remote_and_dual_modes_are_unaffected_by_linux_test_package(self) -> None:
+        self.settings["linux_exe_path"] = ""
+        self.settings["windows_exe_path"] = ""
+        app = self._page("01_执行用例.py")
+        self._radio(app, "执行位置").set_value("远程节点").run(timeout=20)
+        self._no_errors(app)
+        node = next(element for element in app.selectbox if element.label == "远程节点")
+        self.assertEqual(node.options, ["fake-linux (linux)", "fake-mac (macos)"])
+        self._button(app, "执行用例").click().run(timeout=20)
+        self._no_errors(app)
+        run_btn = next(element for element in app.button if "远程执行选中" in element.label)
+        self.assertFalse(run_btn.disabled)
+        run_btn.click().run(timeout=20)
+        self._no_errors(app)
+        thread = _CapturedExecutionThread.records[-1]
+        self.assertEqual(thread.target.__name__, "run_remote_cli")
+        self.assertEqual(thread.args[0], "fake-linux")
+        self.assertNotIn("app_profile", thread.kwargs)
+
+        app_dual = self._page("01_执行用例.py")
+        self._radio(app_dual, "执行位置").set_value("本机 + Mac 远程").run(timeout=20)
+        self._no_errors(app_dual)
+        dual_node = next(element for element in app_dual.selectbox if element.label == "远程节点")
+        self.assertEqual(dual_node.options, ["fake-mac (macos)"])
+        dual_btn = next(element for element in app_dual.button if "同步运行" in element.label)
+        self.assertFalse(dual_btn.disabled)
+        dual_btn.click().run(timeout=20)
+        self._no_errors(app_dual)
+        dual_thread = _CapturedExecutionThread.records[-1]
+        self.assertEqual(dual_thread.target.__name__, "run_local_and_remote")
+        self.assertNotIn("local_app_profile", dual_thread.kwargs)
+        self.assertNotIn("remote_app_profile", dual_thread.kwargs)
 
     def test_retry_after_switching_to_production_uses_original_test_snapshot(self) -> None:
         app = self._test_execution()

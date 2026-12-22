@@ -1,6 +1,6 @@
 # Dicloak 自动化框架
 
-本项目用于 Dicloak Electron APP 的自动化测试。当前框架已具备配置读取、环境预检、APP 生命周期管理、CDP 连接、飞书通知、用例运行编排，以及 P0 环境管理、全局设置、扩展管理、环境分组管理、成员分组管理、成员管理、代理管理用例执行能力。
+本项目用于 Dicloak Electron APP 的自动化测试。当前框架已具备配置读取、环境预检、APP 生命周期管理、CDP 连接、火狐内核 WebDriver BiDi 自动化、两套通用环境打开方法（APP 界面点击“打开”与 Local Open API 打开）、飞书通知、用例运行编排，以及 P0 环境管理、火狐内核、全局设置、扩展管理、环境分组管理、成员分组管理、成员管理、代理管理共 8 个模块 133 条用例执行能力。火狐内核模块架构、32 条用例清单与两套通用打开方法接入示例详见 `火狐内核用例与接入文档.md`。
 
 ## 环境准备
 
@@ -18,6 +18,7 @@ python run.py --config config/config.yaml --precheck
 python run.py --config config/config.yaml --level P0
 python run.py --config config/config.yaml --level P0 --business-module 环境管理
 python run.py --config config/config.yaml --module environment_management
+python run.py --config config/config.yaml --module firefox_kernel
 python run.py --config config/config.yaml --module global_settings
 python run.py --config config/config.yaml --module extension_management
 python run.py --config config/config.yaml --module environment_group_management
@@ -30,7 +31,7 @@ python run.py --config config/config.yaml --module tests/p0/environment_manageme
 python run.py --config config/config.yaml --case test_download_152_kernel_and_verify_environment
 ```
 
-`--business-module` 用于按业务模块运行用例；当前支持：环境管理、代理管理、扩展管理、环境分组管理、成员分组管理、成员管理、全局设置。
+`--business-module` 用于按业务模块运行用例；当前支持：环境管理、火狐内核、代理管理、扩展管理、环境分组管理、成员分组管理、成员管理、全局设置。
 
 `--module` 用于运行单个模块，优先按文件或目录精确发现用例；如果没有找到对应文件或目录，再按模块关键字过滤已发现的用例。
 
@@ -48,9 +49,9 @@ python run.py --config config/config.yaml --module test_01_download_142_kernel.p
 
 该模式在本机和远端使用同样的检测与回退逻辑：远端 CLI 的“本机”指远端执行机器。正常运行结束仍保留 APP，包括因端口缺失而由框架回退启动的 APP；强制停止可能结束该 APP 的子进程树，不能保证保留。正式自动化运行仍可取消该选项，让框架统一管理 APP 启停。
 
-## 测试 APP 包回归（Windows / macOS）
+## 测试 APP 包回归（Windows / macOS / Linux）
 
-“执行用例”的“执行位置”新增 **测试 APP 包**，进入后可选择 Windows 本机、Mac 远程或双端同步。原有“本机”“远程节点”“本机 + Mac 远程”仍使用生产包流程；测试包不会借用生产账号，也不会在缺少测试包路径时回退到生产路径。
+“执行用例”的“执行位置”新增 **测试 APP 包**，进入后可选择 Windows 本机、Mac 远程、Linux 远程或双端同步（Windows + Mac）。原有“本机”“远程节点”“本机 + Mac 远程”仍使用生产包流程；测试包不会借用生产账号，也不会在缺少测试包路径时回退到生产路径。
 
 | 配置项 | 生产包 | 测试包 |
 | --- | --- | --- |
@@ -58,14 +59,15 @@ python run.py --config config/config.yaml --module test_01_download_142_kernel.p
 | APP 运行设置 | 原有运行及平台配置 | `config/test_app_package.yaml`，由 UI 单独保存 |
 | Windows 可执行文件 | 原有生产路径 | 无默认值，填写测试 `.exe` 的绝对路径 |
 | Mac APP | 原有节点设置 | 可选 `/Applications/DICloak.app` 或 `/Applications/DICloak2.app`，从所选包的 `Info.plist` 解析真实内部执行文件 |
+| Linux 可执行文件 | 原有节点设置 | 默认 `/opt/DICloak/dicloak`（`.deb` 安装路径），支持填写其他 POSIX 绝对路径；留空时拒绝回退生产配置 |
 | CDP | 原有配置，默认 9222 | 默认独立端口 9223，可修改；还要核验监听 PID 和程序路径，不能仅凭端口判断 |
 | 框架业务 API 根地址 | 原有默认地址 | 默认 `http://gin-server-test.dicloak.com`，可在 UI 修改 |
 
 使用步骤：
 
-1. 打开“账号组”，将“账号配置范围”切换为“测试 APP 包”。在“测试 APP 包运行配置”填写 Windows 测试包路径（只跑 Mac 时可留空）、测试服务端请求地址、Mac 测试包名称及 CDP 端口，点击“保存测试包运行配置”。示例见 `config/test_app_package.example.yaml`。
+1. 打开“账号组”，将“账号配置范围”切换为“测试 APP 包”。在“测试 APP 包运行配置”填写 Windows 测试包路径（只跑 Mac / Linux 远程时可留空）、测试服务端请求地址、Mac 测试包名称、Linux 测试包路径及 CDP 端口，点击“保存测试包运行配置”。示例见 `config/test_app_package.example.yaml`。
 2. 在同一范围分别填写并保存测试包的两个账号组。主账号、团队、成员资料、内部账号、成员 Open API token、Http API 密钥与生产配置相互独立；实际必填项仍按选中用例检查。双端同步必须使用不同主账号和团队。
-3. 返回“执行用例”，选择“测试 APP 包”和目标机器模式，检查测试包标识、程序路径／Mac 包名、API 根地址、CDP 端口与所选测试账号。Mac 仍须配置正确 SSH 节点、解释器、依赖和图形会话；远程预检同样带上测试包配置，不会改检生产包，也不会启动 APP。
+3. 返回“执行用例”，选择“测试 APP 包”和目标机器模式（Windows 本机 / Mac 远程 / Linux 远程 / 双端同步），检查测试包标识、程序路径／Mac 包名、API 根地址、CDP 端口与所选测试账号。Mac / Linux 远端仍须配置正确 SSH 节点、解释器、依赖和图形会话；远程预检同样带上测试包配置，不会改检生产包，也不会启动 APP。
 4. 勾选用例再执行。运行开始后固定包配置及账号快照；单个／全部重试沿用原任务的包和账号，不跟随后来切换的 UI 选择。停止清理也使用同一次测试包配置。运行日志、历史和测试包远端产物带包类型标识。
 
 测试包 APP 配置和所选单组账号通过彼此独立的临时 profile 传给本机／远端，运行后清理；长期配置不被执行过程改写。真实测试账号文件、测试包运行设置以及 `.ui_app_profile_*.yaml` 不进入 Git 或普通代码快照。缺少测试账号 profile 时允许配置预检，但业务执行会明确拒绝，不使用基础生产登录数据。
@@ -607,6 +609,8 @@ delete_response = client.delete_environments([environment_id])
 
 ## 当前状态
 
+2026-12-16~17 更新（UI 2.88）：① **测试 APP 包新增 Linux 远程执行**：`core/app_packages.py`、账号组与执行页新增 `linux_exe_path`（默认 `/opt/DICloak/dicloak`，严格 POSIX 绝对路径校验）与 `Linux 远程` 运行位置，按平台过滤远端节点并保持与生产包三入口及 Windows/Mac/双端测试包隔离；测试包/远程/UI 核心 P1 13 个套件 **224/224 PASS**，Linux 远程节点只读核查确认 `/opt/DICloak/dicloak`、`psutil` 进程路径解析与 `cdp-auth` sidecar 齐备（未替代 Linux 业务 E2E 验收）。② **独立火狐内核模块与跨平台修复**：`tests/p0/firefox_kernel/` 现含 28 条纯 WebDriver BiDi P0 用例（零真实键鼠控制，详见 `火狐内核用例与接入文档.md`），并修复 macOS/Linux 带空格路径命令行分词、`Cmd+Option+I` DevTools 校验及 AMO 干净标签页交互（`test_firefox_bidi_and_local_api` 17/17 PASS；Windows V3.0.13 实机 `test_28`/`test_29` PASS）。③ **UI 稳定性修复**：修复批量导入抽屉因异步偏好接口重置上传文件的竞态（`test_batch_import_submit` 13/13 PASS；Windows 实机 `test_06` 连续 2/2 PASS），以及 V3.0.13 测试包顶栏 `请求地址 test` 下拉框导致的扩展筛选误命中（不影响生产包）。
+
 2026-11-23 Linux 定向验证已覆盖 Local Storage 正常关闭与扩展卡片菜单修复：账号组 2 的 Local Storage 三条用例全部通过，9 次正常关闭均使用 `Browser.close`；“添加扩展市场扩展并删除”单跑通过，主动触发详情气泡后的编辑菜单与扩展市场 Tab 交互烟测也通过。2026-11-10 已完成 Linux 142／152 内核真实下载和显式 142 创建验证。这些定向结果不代表 Windows、macOS 或 P0 全量已经完成本轮回归，具体范围及耗时见下文“最近验证记录”。
 
 2026-10-28 新增测试 APP 包专用回归入口：支持 Windows 本机、Mac 远程与双端同步，独立两组空白测试账号、UI 可配 Windows 路径／测试 API 根地址／Mac 包名／CDP 端口，运行 profile 贯穿用例重复加载配置、预检、取消、重试及远端下发；启停和 CDP 按测试程序路径与监听 PID 隔离。完整 P1 `Ran 534 tests in 31.785s ... OK`、无跳过，较先前 423 项新增 111 项；包括隔离配置及 12 项 Streamlit AppTest 模拟交互，不是实际 APP 验收。严格语法编译与差异检查通过；Windows 路径仍为空、测试账号待用户填写，本轮未读取真实账号／私钥、未启停真实 APP、未连接 SSH、未运行业务或推送。
@@ -615,7 +619,7 @@ delete_response = client.delete_environments([environment_id])
 
 2026-10-23 历史验证：创建重试／隔离 DOM 定向 36/36（19＋17，最终以 `-W error` 运行通过），完整 P1 `Ran 423 tests in 26.320s ... OK`，均无跳过，较前轮净增 24 条；包含环境分组创建标题不误匹配的保护，`python -W error` 语法编译通过。用户授权使用临时凭证重启本机 APP 后，真实 CDP 定位并点击 `create-env` 主按钮，观察到 `loading=true`、`disabled=true` 和 `is-loading`，随后抽屉关闭且唯一临时环境出现在列表；捕获创建 `POST /gin/v1/env` 恰好 1 次，HTTP 200、业务 `code=0` 并返回 `data.id`。仅按本次已知 ID 调用删除接口清理，HTTP 200、业务 `code=0`，再以唯一名称在 APP 搜索确认空结果，最后恢复原空筛选并点击搜索刷新；APP 保持打开。批量创建只真实读取及解析“确定”按钮，未实际批量提交；旧版“确定”兼容由隔离 DOM 回归覆盖，不作为旧 APP 实机结论。未修改编辑或批量导入逻辑。
 
-框架基础能力已经搭建到可以加载配置、执行环境预检、发现用例、启动 APP、连接 CDP、发送飞书通知和统计执行结果。当前 `tests/p0` 可发现 101 条 P0 用例：环境管理 44 条、全局设置 22 条、扩展管理 8 条、环境分组管理 6 条、成员分组管理 2 条、成员管理 15 条、代理管理 4 条。CDP 适配已包含两分钟凭证、attach 条件回退、独立 SFTP 私钥部署、不依赖飞书开关的脱敏启动／连接错误日志；仍按用户要求不强制 known_hosts。2026-10-20 Mac 依赖修复的历史验证为完整 P1 `Ran 399 tests in 23.270s ... OK`，无跳过，较前轮新增依赖预检 4 条、日志 6 条；Mac 实际执行 `.venv` 安装 `cryptography 50.0.2` 后通过 Ed25519 导入及一次真实签发，确认端口 9222、TTL 120 秒，token 未打印或保存，新代码与 CDP 私钥通过标准流程同步，远端编译及正式预检 `PASS`（退出码 0）。该历史验证轮未启停 APP 或执行业务用例，不能替代新版 APP 接受凭证及 CDP 实机连接验收；此前完整 P1 389／350／327 条与 Windows 离线签发也保留为历史记录。
+框架基础能力已经搭建到可以加载配置、执行环境预检、发现用例、启动 APP、连接 CDP、发送飞书通知和统计执行结果。当前 `tests/p0` 可发现 129 条 P0 用例：环境管理 44 条、火狐内核 28 条、全局设置 22 条、扩展管理 8 条、环境分组管理 6 条、成员分组管理 2 条、成员管理 15 条、代理管理 4 条。CDP 适配已包含两分钟凭证、attach 条件回退、独立 SFTP 私钥部署、不依赖飞书开关的脱敏启动／连接错误日志；仍按用户要求不强制 known_hosts。2026-10-20 Mac 依赖修复的历史验证为完整 P1 `Ran 399 tests in 23.270s ... OK`，无跳过，较前轮新增依赖预检 4 条、日志 6 条；Mac 实际执行 `.venv` 安装 `cryptography 50.0.2` 后通过 Ed25519 导入及一次真实签发，确认端口 9222、TTL 120 秒，token 未打印或保存，新代码与 CDP 私钥通过标准流程同步，远端编译及正式预检 `PASS`（退出码 0）。该历史验证轮未启停 APP 或执行业务用例，不能替代新版 APP 接受凭证及 CDP 实机连接验收；此前完整 P1 389／350／327 条与 Windows 离线签发也保留为历史记录。
 
 当前成员分组管理模块已接入 2 条 P0 用例，文件位于 `tests/p0/member_group_management/`：
 
@@ -772,7 +776,19 @@ Cookie 与 Local Storage 数据用例在正常打开并解析内核后，均通�
 - `test_07_create_extension_group.py`：创建并删除扩展分组。进入“分组管理”并等待“扩展分组管理”抽屉及抽屉内列表稳定，打开“创建扩展分组”弹窗，填写 `自动化-创建扩展分组` 和备注 `自动化-扩展分组备注`；保存后按七列表格精确读取名称、备注及操作能力。删除时先要求名称唯一，再在目标行操作列中取第二个图标并校验为 `.icon-delete`，确认“是否确定删除该分组？”后等待抽屉列表刷新并断言分组消失；异常路径会幂等删除固定测试分组并关闭抽屉。
 - `test_08_edit_extension_group_name.py`：编辑扩展分组名称并还原。精确找到 `扩展分组03`，记录备注和创建时间，按“备注 + 创建时间”唯一定位该行并校验操作列第一个图标为 `.icon-edit`；名称改为 `自动化-修改扩展分组名称` 后按相同稳定身份回找并断言，再编辑还原原名称。弹窗打开后等待名称和备注回填，保存时等待按钮状态、弹窗关闭和抽屉列表刷新；异常路径会按稳定身份幂等恢复原名称。
 
+当前已新增火狐内核独立模块 28 条 P0 用例，文件位于 `tests/p0/firefox_kernel/`（详细接入指南、全部 28 条明细表与已知差异见 `火狐内核用例与接入文档.md`）：
+
+- 全部火狐用例均采用纯 **WebDriver BiDi** 协议交互，**零真实鼠标/键盘控制**（不使用 `uiautomation` / `SendKeys` / `RightClick` / `SetClipboardText`），跨平台兼容 Windows / macOS / Linux；全部 28 条用例直接继承 `unittest.TestCase`、只走线性流程与断言，操作能力下沉到 `core/` 与 `pages/`。
+- 框架提供两套对称、可复用的通用环境打开方法（Firefox 与 Chrome 均适用，统一支持 `with ... as env:` 生命周期与异常自动清理）：
+  - **APP 界面点击“打开”**：`EnvironmentPage.open_environment_via_ui(...)` / `core/environment_launcher.py` 的 `open_environment_via_ui(...)`（`test_02`、`test_27`~`test_32` 使用，以及 `test_03` 批量打开）。
+  - **Local Open API 打开**：`EnvironmentPage.open_environment_via_local_api(...)` / `core/local_open_api.py` 的 `open_environment_via_local_api(...)`（`test_01`、`test_04`~`test_10`、`test_15`~`test_26` 使用），直接读取账号组提前配置的 **`成员 Open API token`**（`member_api_token` → `test_data.api_member_edit.token`），不再访问 APP `开放API` 页抓取密钥，并保持测试包与正式包环境变量隔离。
+- 内核下载与创建：`test_01_download_firefox_kernel.py`、`test_02_create_firefox_kernel_environment.py`、`test_03_batch_create_firefox_kernel_environments.py`（兼容创建/编辑环境新旧内核选择 UI）。
+- 数据同步与缓存清理（19 条）：`test_04`~`test_10`、`test_15`~`test_26` 覆盖预置环境数据校验、新环境同步恢复、环境单独设置 Cookie 同步/关闭同步/清缓存，以及全局单向同步/关闭同步/清缓存。火狐内核当前仅支持云端同步 Cookie，不支持同步 Local Storage 与 IndexedDB，APP 创建环境前端也已将火狐自定义数据同步的 Local Storage / IndexedDB 复选框置灰禁用（原 `test_11`~`test_14` 已移除），清理本地缓存后 Cookie 按同步策略保持登录，Local Storage 与 IndexedDB 断言掉登。
+- 全局设置火狐校验（6 条）：`test_27_firefox_disable_view_password.py`、`test_28_firefox_disable_browser_devtools.py`、`test_29_firefox_disable_extension_management.py`、`test_30_firefox_block_specific_websites.py`、`test_31_firefox_allow_specific_website.py`、`test_32_firefox_disable_packet_capture_software.py`。其中 `test_27`~`test_29` 通过创建接口传入 `start_params="-remote-allow-system-access"` 开放 BiDi `moz:scope="chrome"`，纯协议校验 `about:logins`、`about:addons`、AMO 安装拦截通知与 DevTools；因 V3.0.13 未将全局书签同步到火狐 `places.sqlite`，按需求不包含火狐书签用例。
+
 最近验证记录：
+
+- 2026-12-15 火狐内核独立模块与两套通用环境打开方法回归：P1 定向回归 `python -m unittest tests.p1.test_firefox_bidi_and_local_api tests.p1.test_account_groups tests.p1.test_test_package_ui -v` 共 **53/53 PASS**（覆盖火狐 32 条用例发现、BiDi 协议编解码/Cookie 映射、`成员 Open API token` 隔离解析、`open_environment_via_ui` 与 `open_environment_via_local_api` 双向 Firefox/Chrome 生命周期与异常清理、纯 BiDi 校验器）。在 V3.0.13 测试包 + `测试包账号组 1` 下端到端实跑通过：`open_environment_via_ui` 链路 `test_02`（`47.36s`）、`test_27`（`67.49s`）、`test_28`（`69.12s`）、`test_29`（`74.11s`）、`test_30`（`81.20s`）、`test_31`（`79.82s`），`open_environment_via_local_api` 链路 `test_04`（`74.88s`）、`test_07`（`104.58s`）（同分支另验证 `test_03`、`test_05`、`test_18` 通过）。V3.0.13 测试包上 Chrome 原 `test_07` 与火狐 `test_32`（禁用抓包软件）均复现未弹出禁止打开弹窗，属测试包侧问题；旧 P1 `tests/p1/test_kernel_integrity_stage_recovery.py` 中的全量 P0 数量断言仍为旧值 `101`（现为 `133`），待合入前统一更新。
 
 - `python -m unittest discover -s tests/p1 -p "test_*.py"`：2026-11-23 最终完整 P1 结果为 `Ran 605 tests in 47.822s ... OK (skipped=1)`，即 604 项通过、1 项跳过。唯一跳过项为既有的 `tests.p1.test_remote_cdp_auth.RemoteCdpSidecarTests.test_explicit_protected_non_pem_key_symlink_alias_is_excluded`，原因是当前沙箱的 Windows 符号链接创建权限；随后在允许创建符号链接的环境单独补跑该项，结果为 `Ran 1 test in 0.011s ... OK`。两轮合计完成全部 605 项验证，完整套件的原始统计仍为 604 项通过、1 项跳过。
 - 2026-11-23 Linux Local Storage 正常退出回归：使用账号组 2 执行 `test_30_new_environment_local_storage_persistence.py`、`test_33_individual_environment_local_storage_sync.py`、`test_38_individual_environment_disable_local_storage_sync.py`，结果为 `total=3 passed=3 failed=0 errors=0 skipped=0 flaky=0`，用例事件耗时依次为 `77.28s`、`66.56s`、`62.44s`。三条用例合计 9 次正常关闭均调用 `Browser.close` 并等待内核退出和 APP 操作按钮恢复；前两条在关闭重开及删除本地缓存后保持 `MCDL005 / 已登录`，关闭 Local Storage 同步的第三条在未删缓存重开时保持登录、删缓存后为 `未登录`，符合原断言。登录等待和数据恢复预期未放宽，临时环境按用例流程清理。

@@ -52,6 +52,7 @@ def _sample_group(name: str, suffix: str) -> dict:
             "member_id": f"internal-id-{suffix}",
         },
         "member_api_token": f"api-token-{suffix}",
+        "member_http_api_key": f"member-http-api-key-{suffix}",
         "http_api_key": f"synthetic-http-api-key-{suffix}",
     }
 
@@ -100,7 +101,10 @@ class AccountGroupTests(unittest.TestCase):
         api_data = merged["test_data"]["api_member_edit"]
         self.assertEqual(api_data["external_member_id"], "external-id-2")
         self.assertEqual(api_data["internal_member"]["member_id"], "internal-id-2")
-        self.assertEqual(api_data["token"], "api-token-2")
+        self.assertEqual(api_data["token"], "member-http-api-key-2")
+        self.assertEqual(api_data["member_http_api_key"], "member-http-api-key-2")
+        self.assertEqual(merged["account"]["member_api_token"], "api-token-2")
+        self.assertEqual(merged["account"]["member_http_api_key"], "member-http-api-key-2")
         self.assertEqual(
             merged["test_data"]["case_external_member"],
             {
@@ -162,7 +166,7 @@ class AccountGroupTests(unittest.TestCase):
         incomplete["http_api_key"] = " "
         incomplete["internal_member"] = {}
         incomplete["automation_account"]["member_id"] = ""
-        incomplete["member_api_token"] = ""
+        incomplete["member_http_api_key"] = ""
 
         self.assertEqual(account_group_missing_fields(incomplete), [])
         self.assertEqual(account_group_missing_fields(incomplete, require_http_api=True), ["Http API 密钥"])
@@ -190,11 +194,14 @@ class AccountGroupTests(unittest.TestCase):
                 enum = field.proto.DESCRIPTOR.fields_by_name["type"].enum_type
                 self.assertEqual(enum.values_by_number[field.proto.type].name, "PASSWORD")
             app.text_input(key="group_1_http_api_key").input("  synthetic-edited-http-key  ")
+            app.text_input(key="group_1_member_http_api_key").input("  synthetic-edited-member-http-key  ")
             app.button[0].click().run(timeout=20)
 
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(save.call_args.args[1]["group_1"]["http_api_key"], "synthetic-edited-http-key")
             self.assertEqual(save.call_args.args[1]["group_2"]["http_api_key"], "synthetic-http-api-key-2")
+            self.assertEqual(save.call_args.args[1]["group_1"]["member_http_api_key"], "synthetic-edited-member-http-key")
+            self.assertEqual(save.call_args.args[1]["group_2"]["member_http_api_key"], "member-http-api-key-2")
             app.toggle[0].set_value(True).run(timeout=20)
 
             self.assertEqual(len(app.exception), 0)
@@ -205,7 +212,7 @@ class AccountGroupTests(unittest.TestCase):
     def test_required_fields_expand_for_member_api_cases(self) -> None:
         incomplete = _sample_group("Incomplete", "1")
         incomplete["internal_member"]["member_id"] = ""
-        incomplete["member_api_token"] = ""
+        incomplete["member_http_api_key"] = ""
 
         missing = account_group_missing_fields(
             incomplete,
@@ -215,7 +222,8 @@ class AccountGroupTests(unittest.TestCase):
         )
 
         self.assertIn("内部成员 ID", missing)
-        self.assertIn("成员 Open API token", missing)
+        self.assertIn("成员HTTP API key", missing)
+        self.assertNotIn("成员 Open API token", missing)
 
     def test_required_fields_include_case_external_member_only_when_needed(self) -> None:
         incomplete = _sample_group("Incomplete", "1")
@@ -488,6 +496,49 @@ class AccountGroupTests(unittest.TestCase):
 
         self.assertEqual(captured["local"], ["tests.p0.local.TestLocal.test_one"])
         self.assertEqual(captured["remote"], ["tests.p0.remote.TestRemote.test_two"])
+
+    def test_member_http_api_key_and_open_api_token_do_not_cross_leak(self) -> None:
+        from unittest.mock import MagicMock
+        from core.local_open_api import LocalOpenApiClient, LocalOpenApiError
+        from tests.p0.member_management.member_open_api import MemberEditApiClient
+
+        group = _sample_group("IsolatedKeys", "1")
+        group["member_api_token"] = "dck_live_only_for_local_open_api"
+        group["member_http_api_key"] = "member_http_only_for_member_edit"
+        merged = apply_runtime_account_profile(
+            DEFAULT_CONFIG,
+            runtime_account_profile(group, package_kind="test"),
+            profile_file="profile.yaml",
+        )
+        merged["_app_package_kind"] = "test"
+        merged.setdefault("api", {})["base_url"] = "http://test.example"
+
+        local_client = LocalOpenApiClient(cdp_driver=MagicMock(), config=merged)
+        self.assertEqual(local_client.resolve_api_key(), "dck_live_only_for_local_open_api")
+
+        member_client = MemberEditApiClient(merged)
+        self.assertEqual(member_client.api_config.token, "member_http_only_for_member_edit")
+
+        group_no_member_key = {**group, "member_http_api_key": ""}
+        merged_no_member_key = apply_runtime_account_profile(
+            DEFAULT_CONFIG,
+            runtime_account_profile(group_no_member_key, package_kind="test"),
+            profile_file="profile.yaml",
+        )
+        merged_no_member_key["_app_package_kind"] = "test"
+        merged_no_member_key.setdefault("api", {})["base_url"] = "http://test.example"
+        with self.assertRaisesRegex(AssertionError, "成员HTTP API key"):
+            MemberEditApiClient(merged_no_member_key)
+
+        group_no_open_token = {**group, "member_api_token": ""}
+        merged_no_open_token = apply_runtime_account_profile(
+            DEFAULT_CONFIG,
+            runtime_account_profile(group_no_open_token, package_kind="test"),
+            profile_file="profile.yaml",
+        )
+        merged_no_open_token["_app_package_kind"] = "test"
+        with self.assertRaisesRegex(LocalOpenApiError, "成员 Open API token"):
+            LocalOpenApiClient(cdp_driver=MagicMock(), config=merged_no_open_token).resolve_api_key()
 
 
 if __name__ == "__main__":

@@ -18,8 +18,8 @@ from pages.login_page import LoginPage
 
 CASE_MODULE = "环境管理"
 ENVIRONMENT_NAME = "自动化-使用-自定义代理-的环境"
-PROXY_ADDRESS = "http://192.168.20.33:7897"
-PROXY_IP = "192.168.20.33"
+PROXY_ADDRESS = "http://192.168.150.94:7897"
+PROXY_IP = "192.168.150.94"
 PROXY_PORT = "7897"
 ENVIRONMENT_OPEN_TIMEOUT_SECONDS = 100
 CHROME_WEBSTORE_URL = "https://chromewebstore.google.com/"

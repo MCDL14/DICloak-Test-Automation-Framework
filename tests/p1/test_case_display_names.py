@@ -60,6 +60,10 @@ class CaseDisplayNameTests(unittest.TestCase):
             case_display_name("test_edit_first_member_group_name_and_restore"),
             "编辑成员分组名称并恢复",
         )
+        self.assertEqual(
+            case_display_name("test_create_ipfly_proxy_detect_and_delete"),
+            "创建 IPFLY 动态代理并检测后删除",
+        )
 
     def test_unknown_method_has_readable_fallback(self) -> None:
         display_name = case_display_name(

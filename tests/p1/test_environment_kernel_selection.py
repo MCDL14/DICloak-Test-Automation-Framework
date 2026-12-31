@@ -48,6 +48,7 @@ NEW_KERNEL_UI_HTML = f"""
 </div>
 <div class="el-popper el-dropdown__popper hidden" id="popper-firefox">
   <ul role="menu" id="menu-firefox">
+    <li class="el-dropdown-menu__item" role="menuitem" aria-disabled="false">Firefox 162</li>
     <li class="el-dropdown-menu__item" role="menuitem" aria-disabled="false">Firefox 158</li>
   </ul>
 </div>
@@ -82,7 +83,7 @@ NEW_KERNEL_UI_HTML = f"""
     closeMenus();
     btnF.setAttribute('aria-pressed', 'true');
     btnC.setAttribute('aria-pressed', 'false');
-    if (!btnF.innerText.trim().match(/\\d/)) btnF.querySelector('span').textContent = 'Firefox 158';
+    if (!btnF.innerText.trim().match(/\\d/)) btnF.querySelector('span').textContent = 'Firefox 162';
     btnC.querySelector('span').textContent = 'Chromium';
     if (!wasOpen) {{
       popF.classList.remove('hidden');
@@ -227,7 +228,9 @@ class EnvironmentKernelSelectionDomTests(unittest.TestCase):
 
             env_page._select_create_environment_kernel("Firefox 158")
             self.assertTrue(env_page._is_browser_kernel_selected("Firefox 158"))
+            self.assertFalse(env_page._is_browser_kernel_selected("Firefox 162"))
             self.assertTrue(env_page._is_browser_kernel_selected("Firefox"))
+            self.assertEqual(pw_page.locator("#btn-firefox").inner_text().strip(), "Firefox 158")
             self.assertEqual(pw_page.locator("#btn-firefox").get_attribute("aria-pressed"), "true")
 
             env_page._select_create_environment_kernel("ChromeBrowser 152")

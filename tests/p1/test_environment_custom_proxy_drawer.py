@@ -77,8 +77,8 @@ class _CustomProxyDrawerProbe(EnvironmentPage):
 class EnvironmentCustomProxyDrawerTests(unittest.TestCase):
     def test_parses_http_quick_input_host_and_port(self) -> None:
         self.assertEqual(
-            EnvironmentPage._proxy_host_port_from_quick_input("http://192.168.20.33:7897"),
-            ("192.168.20.33", "7897"),
+            EnvironmentPage._proxy_host_port_from_quick_input("http://192.168.150.94:7897"),
+            ("192.168.150.94", "7897"),
         )
 
     def test_opens_create_drawer_and_waits_until_ready(self) -> None:
@@ -99,7 +99,7 @@ class EnvironmentCustomProxyDrawerTests(unittest.TestCase):
 
         page.fill_create_environment_name("测试自定义代理")
         page.select_create_environment_proxy_mode("自定义代理")
-        page.parse_create_environment_proxy("http://192.168.20.33:7897")
+        page.parse_create_environment_proxy("http://192.168.150.94:7897")
 
         self.assertEqual(
             page.calls,
@@ -107,9 +107,9 @@ class EnvironmentCustomProxyDrawerTests(unittest.TestCase):
                 ("fill-name", ("environment_name_input", "测试自定义代理")),
                 ("select-mode", "自定义代理"),
                 ("wait-mode", ("代理设置", "自定义代理")),
-                ("fill-quick-input", ("选填", "http://192.168.20.33:7897")),
+                ("fill-quick-input", ("选填", "http://192.168.150.94:7897")),
                 ("click-parse", "快捷输入:解析"),
-                ("wait-parsed", ("192.168.20.33", "7897")),
+                ("wait-parsed", ("192.168.150.94", "7897")),
             ],
         )
 

@@ -42,10 +42,10 @@ class TestBatchCreateProxy(unittest.TestCase):
         prerequisite_proxy_serials: set[str] = set()
         existing_serials_by_target: dict[tuple[str, str], set[str]] = {}
 
-        single_line = "HTTP://192.168.20.33:7897:test:M12345678{批量创建代理}"
+        single_line = "HTTP://192.168.150.94:7897:test:M12345678{批量创建代理}"
         invalid_batch_text = "\n".join(
             [
-                "HTTP://192.168.20.33:7897:test:M12345678}",
+                "HTTP://192.168.150.94:7897:test:M12345678}",
                 "192.168.0.1:8000{备注}",
                 "127.0.0.1:7890{}错误",
                 "192.168.0.1:8000:Username:Password{备注}",
@@ -54,7 +54,7 @@ class TestBatchCreateProxy(unittest.TestCase):
         )
         valid_batch_text = "\n".join(
             [
-                "HTTP://192.168.20.33:7897:test:M12345678}",
+                "HTTP://192.168.150.94:7897:test:M12345678}",
                 "192.168.0.1:8000{备注}",
                 "127.0.0.1:7897{}",
                 "192.168.0.1:8000:Username:Password{备注}",
@@ -63,7 +63,7 @@ class TestBatchCreateProxy(unittest.TestCase):
         )
         expected_single_row = {
             "type": "HTTP",
-            "host": "192.168.20.33",
+            "host": "192.168.150.94",
             "port": "7897",
             "account": "test",
             "password": "M12345678",
@@ -72,7 +72,7 @@ class TestBatchCreateProxy(unittest.TestCase):
         expected_created_rows = [
             {
                 "type": "HTTP",
-                "host": "192.168.20.33",
+                "host": "192.168.150.94",
                 "port": "7897",
                 "account": "test",
                 "password": "M12345678}",

@@ -23,7 +23,7 @@ ENVIRONMENT_NAME = '自动化-火狐环境单独设置-清除全部缓存-不同
 SYNC_CLOUD_DATA = False
 RUN_ID_PREFIX = 'ff-ind-clr-nosync'
 ALL_SITE_IDS = ["cookie", "localstorage", "indexeddb"]
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_MAJOR = "158"
 LOGGED_IN_STATUS = "已登录"
 

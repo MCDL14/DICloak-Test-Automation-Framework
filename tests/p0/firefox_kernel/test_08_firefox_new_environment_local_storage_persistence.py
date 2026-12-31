@@ -26,7 +26,7 @@ ENVIRONMENT_NAME = '自动化-火狐新环境Local Storage持续保持'
 SITE_ID = 'localstorage'
 SYNC_LABEL = 'Local Storage'
 RUN_ID_PREFIX = 'ff-new-ls'
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_MAJOR = "158"
 LOGGED_IN_STATUS = "已登录"
 

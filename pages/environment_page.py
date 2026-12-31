@@ -723,6 +723,21 @@ class EnvironmentPage(BasePage):
                         const rect = el.getBoundingClientRect();
                         return rect.width > 0 && rect.height > 0;
                     };
+                    for (const activityDlg of Array.from(document.querySelectorAll(".popup-activity-dialog")).filter(visible)) {
+                        const dRect = activityDlg.getBoundingClientRect();
+                        const hotzone = Array.from(activityDlg.querySelectorAll(".tw-cursor-pointer, [style*='cursor']"))
+                            .find((el) => {
+                                if (!visible(el)) return false;
+                                const r = el.getBoundingClientRect();
+                                return r.width < dRect.width * 0.5
+                                    && (r.top - dRect.top) < 120
+                                    && (r.right - dRect.left) > dRect.width * 0.6;
+                            });
+                        if (hotzone) {
+                            hotzone.click();
+                            return true;
+                        }
+                    }
                     const button = Array.from(document.querySelectorAll(closeButtonSelector)).find(visible);
                     if (button) {
                         button.click();
@@ -2337,7 +2352,7 @@ class EnvironmentPage(BasePage):
         name: str,
         *,
         cleanup_prefix: str = "",
-        kernel_label: str = "Firefox",
+        kernel_label: str = "Firefox 158",
         version_id: str = "F158",
         start_params: str | None = None,
         data_sync_mode: str | None = None,
@@ -3438,11 +3453,12 @@ class EnvironmentPage(BasePage):
             option_candidates = [raw]
             display_candidates = [raw]
             if version:
-                for candidate in (f"Firefox {version}", f"FirefoxBrowser {version}"):
+                for candidate in (f"Firefox {version}", f"FirefoxBrowser {version}", f"火狐 {version}"):
                     if candidate not in option_candidates:
                         option_candidates.append(candidate)
-                if f"Firefox {version}" not in display_candidates:
-                    display_candidates.append(f"Firefox {version}")
+                for candidate in (f"Firefox {version}", f"火狐 {version}"):
+                    if candidate not in display_candidates:
+                        display_candidates.append(candidate)
         elif any(token in lower for token in ("chrome", "chromium")):
             engine = "chromium"
             button_prefixes = ["Chromium", "Chrome"]
@@ -7002,8 +7018,24 @@ class EnvironmentPage(BasePage):
                             && rect.left < window.innerWidth
                             && rect.top < window.innerHeight;
                     };
+                    for (const activityDlg of Array.from(document.querySelectorAll(".popup-activity-dialog")).filter(visible)) {
+                        const dRect = activityDlg.getBoundingClientRect();
+                        const hotzone = Array.from(activityDlg.querySelectorAll(".tw-cursor-pointer, [style*='cursor']"))
+                            .find((el) => {
+                                if (!visible(el)) return false;
+                                const r = el.getBoundingClientRect();
+                                return r.width < dRect.width * 0.5
+                                    && (r.top - dRect.top) < 120
+                                    && (r.right - dRect.left) > dRect.width * 0.6;
+                            });
+                        if (hotzone) hotzone.click();
+                    }
                     return Array.from(document.querySelectorAll(".el-drawer, .el-dialog, .el-message-box"))
-                        .filter((el) => visible(el) && !(el.innerText || el.textContent || "").includes("快速入门")).length;
+                        .filter(
+                            (el) => visible(el)
+                                && !el.classList.contains("popup-activity-dialog")
+                                && !(el.innerText || el.textContent || "").includes("快速入门")
+                        ).length;
                 }
                 """
             )

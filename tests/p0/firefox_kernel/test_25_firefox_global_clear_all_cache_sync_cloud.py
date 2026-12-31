@@ -24,7 +24,7 @@ ENVIRONMENT_NAME = '自动化-火狐全局清除全部缓存-同步云端'
 SYNC_CLOUD_DATA = True
 RUN_ID_PREFIX = 'ff-glb-clr-sync'
 ALL_SITE_IDS = ["cookie", "localstorage", "indexeddb"]
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_MAJOR = "158"
 LOGGED_IN_STATUS = "已登录"
 

@@ -27,7 +27,7 @@ EXPECT_CLOUD_SYNC = False
 RUN_ID_PREFIX = 'ff-glb-ow-forbid'
 ALL_SITE_IDS = ["cookie", "localstorage", "indexeddb"]
 ALL_SYNC_ITEMS = ["Cookie", "Local Storage", "IndexedDB"]
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_MAJOR = "158"
 LOGGED_IN_STATUS = "已登录"
 

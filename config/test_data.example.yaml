@@ -157,17 +157,17 @@ test_data:
     account: ""
     password: ""
 
-  # 创建 NodeMaven 动态代理用例数据；账号/密码建议放本地 config/test_data.yaml 或环境变量
-  proxy_nodemaven:
-    type: "NodeMaven"
-    host: "gate.nodemaven.com"
-    port: "8080"
+  # 创建 IPFLY 动态代理用例数据；账号/密码建议放本地 config/test_data.yaml 或环境变量
+  proxy_ipfly:
+    type: "IPFLY"
+    host: "py.ipflygates.com"
+    port: "16666"
     account: ""
     password: ""
     country: "美国"
     expected_dialog_country: "United States(US)"
     expected_row_country: "US-United States"
-    remark: "自动化-创建动态代理NodeMaven"
+    remark: "自动化-创建动态代理IPFLY"
 
   # 批量导入数据
   batch_import:

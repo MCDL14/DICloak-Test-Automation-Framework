@@ -104,6 +104,10 @@ class ProxyCreateDialogModeTests(unittest.TestCase):
 
     def test_proxy_type_normalization_accepts_decorated_name(self) -> None:
         self.assertEqual(
+            self.page._normalize_create_dialog_proxy_type("IPFLY (动态代理)"),
+            "IPFLY",
+        )
+        self.assertEqual(
             self.page._normalize_create_dialog_proxy_type("NodeMaven (动态代理)"),
             "NODEMAVEN",
         )

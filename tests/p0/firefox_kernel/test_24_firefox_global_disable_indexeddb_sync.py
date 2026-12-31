@@ -25,7 +25,7 @@ ENVIRONMENT_NAME = '自动化-火狐全局关闭IndexedDB同步'
 SITE_ID = 'indexeddb'
 SYNC_LABEL = 'IndexedDB'
 RUN_ID_PREFIX = 'ff-glb-dis-idb'
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_MAJOR = "158"
 LOGGED_IN_STATUS = "已登录"
 

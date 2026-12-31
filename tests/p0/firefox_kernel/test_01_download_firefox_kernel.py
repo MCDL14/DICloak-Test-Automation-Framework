@@ -21,7 +21,7 @@ from pages.personal_settings_page import PersonalSettingsPage
 
 
 CASE_MODULE = "火狐内核"
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_MAJOR = "158"
 
 

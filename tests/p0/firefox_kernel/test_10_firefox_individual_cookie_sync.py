@@ -25,7 +25,7 @@ ENVIRONMENT_NAME = '自动化-火狐环境单独设置-cookie同步'
 SITE_ID = 'cookie'
 SYNC_LABEL = 'Cookie'
 RUN_ID_PREFIX = 'ff-ind-cookie'
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_MAJOR = "158"
 LOGGED_IN_STATUS = "已登录"
 

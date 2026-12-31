@@ -16,7 +16,7 @@ from pages.login_page import LoginPage
 
 
 CASE_MODULE = "火狐内核"
-FIREFOX_KERNEL_LABEL = "Firefox"
+FIREFOX_KERNEL_LABEL = "Firefox 158"
 FIREFOX_KERNEL_PREFIX = "158"
 DEFAULT_BATCH_COUNT = 3
 

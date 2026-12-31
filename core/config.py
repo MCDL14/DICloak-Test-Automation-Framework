@@ -243,6 +243,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "account": "",
             "password": "",
         },
+        "proxy_ipfly": {
+            "type": "IPFLY",
+            "host": "py.ipflygates.com",
+            "port": "16666",
+            "account": "",
+            "password": "",
+            "country": "美国",
+            "expected_dialog_country": "United States(US)",
+            "expected_row_country": "US-United States",
+            "remark": "自动化-创建动态代理IPFLY",
+        },
         "batch_import": {"file_dir": "", "file_name": ""},
         "batch_export": {"export_dir": "", "export_file_name": ""},
         "packet_capture": {
@@ -309,10 +320,20 @@ def load_config(path: Path, *, ignore_runtime_profiles: bool = False) -> dict[st
     loaded = _merge_external_test_data(config_path, loaded)
     # 旧账号配置继续沿用原批量数量；显式的新 142 配置优先。
     test_data = loaded.get("test_data", {})
-    if isinstance(test_data, dict) and "environment_batch_create_142_kernel" not in test_data:
-        legacy_batch = test_data.get("environment_batch_create_134_kernel")
-        if isinstance(legacy_batch, dict):
-            test_data["environment_batch_create_142_kernel"] = deepcopy(legacy_batch)
+    if isinstance(test_data, dict):
+        if "environment_batch_create_142_kernel" not in test_data:
+            legacy_batch = test_data.get("environment_batch_create_134_kernel")
+            if isinstance(legacy_batch, dict):
+                test_data["environment_batch_create_142_kernel"] = deepcopy(legacy_batch)
+        if "proxy_ipfly" not in test_data:
+            legacy_dynamic_proxy = test_data.get("proxy_nodemaven")
+            if isinstance(legacy_dynamic_proxy, dict):
+                migrated_proxy = deepcopy(legacy_dynamic_proxy)
+                if str(migrated_proxy.get("type", "")).strip().upper() == "NODEMAVEN":
+                    migrated_proxy["type"] = "IPFLY"
+                if str(migrated_proxy.get("remark", "")).strip() == "自动化-创建动态代理NodeMaven":
+                    migrated_proxy["remark"] = "自动化-创建动态代理IPFLY"
+                test_data["proxy_ipfly"] = migrated_proxy
     merged = deep_merge(DEFAULT_CONFIG, loaded)
     profile_file = "" if ignore_runtime_profiles else str(os.environ.get(ACCOUNT_PROFILE_ENV, "") or "").strip()
     if profile_file:

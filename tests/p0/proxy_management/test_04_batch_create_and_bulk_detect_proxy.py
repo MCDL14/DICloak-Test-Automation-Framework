@@ -128,22 +128,36 @@ class TestBatchCreateAndBulkDetectProxy(unittest.TestCase):
         assert_true(not failures, "; ".join(failures))
 
     def _proxy_data(self) -> dict[str, object]:
-        data = self.config.get("test_data", {}).get("proxy_nodemaven", {})
-        nodemaven_account = str(os.environ.get("DICLOAK_PROXY_NODEMAVEN_ACCOUNT") or data.get("account") or "").strip()
-        nodemaven_password = str(os.environ.get("DICLOAK_PROXY_NODEMAVEN_PASSWORD") or data.get("password") or "").strip()
+        test_data = self.config.get("test_data", {})
+        ipfly_data = test_data.get("proxy_ipfly")
+        data = ipfly_data if (isinstance(ipfly_data, dict) and ipfly_data) else (test_data.get("proxy_nodemaven") or {})
+        ipfly_host = str(os.environ.get("DICLOAK_PROXY_IPFLY_HOST") or data.get("host") or "py.ipflygates.com").strip()
+        ipfly_port = str(os.environ.get("DICLOAK_PROXY_IPFLY_PORT") or data.get("port") or "16666").strip()
+        ipfly_account = str(
+            os.environ.get("DICLOAK_PROXY_IPFLY_ACCOUNT")
+            or os.environ.get("DICLOAK_PROXY_NODEMAVEN_ACCOUNT")
+            or data.get("account")
+            or ""
+        ).strip()
+        ipfly_password = str(
+            os.environ.get("DICLOAK_PROXY_IPFLY_PASSWORD")
+            or os.environ.get("DICLOAK_PROXY_NODEMAVEN_PASSWORD")
+            or data.get("password")
+            or ""
+        ).strip()
         assert_true(
-            bool(nodemaven_account),
-            "proxy NodeMaven account is empty; set test_data.proxy_nodemaven.account or DICLOAK_PROXY_NODEMAVEN_ACCOUNT",
+            bool(ipfly_account),
+            "proxy IPFLY account is empty; set test_data.proxy_ipfly.account or DICLOAK_PROXY_IPFLY_ACCOUNT",
         )
         assert_true(
-            bool(nodemaven_password),
-            "proxy NodeMaven password is empty; set test_data.proxy_nodemaven.password or DICLOAK_PROXY_NODEMAVEN_PASSWORD",
+            bool(ipfly_password),
+            "proxy IPFLY password is empty; set test_data.proxy_ipfly.password or DICLOAK_PROXY_IPFLY_PASSWORD",
         )
         remark = "批量检测代理"
         expected_rows = [
             {
                 "type": "SOCKS5",
-                "host": "192.168.20.33",
+                "host": "192.168.150.94",
                 "port": "7897",
                 "account": "--",
                 "password": "--",
@@ -159,18 +173,18 @@ class TestBatchCreateAndBulkDetectProxy(unittest.TestCase):
             },
             {
                 "type": "HTTP",
-                "host": "gate.nodemaven.com",
-                "port": "8080",
-                "account": nodemaven_account,
-                "password": nodemaven_password,
+                "host": ipfly_host,
+                "port": ipfly_port,
+                "account": ipfly_account,
+                "password": ipfly_password,
                 "remark": remark,
             },
         ]
         batch_text = "\n".join(
             [
-                "SOCKS5://192.168.20.33:7897{批量检测代理}",
+                "SOCKS5://192.168.150.94:7897{批量检测代理}",
                 "HTTP://127.0.0.1:7897{批量检测代理}",
-                f"HTTP://gate.nodemaven.com:8080:{nodemaven_account}:{nodemaven_password}{{批量检测代理}}",
+                f"HTTP://{ipfly_host}:{ipfly_port}:{ipfly_account}:{ipfly_password}{{批量检测代理}}",
             ]
         )
         return {"batch_text": batch_text, "expected_rows": expected_rows}

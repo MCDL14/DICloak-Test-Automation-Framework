@@ -48,7 +48,7 @@ class GlobalSettingsPage(BasePage):
         "禁止成员访问谷歌扩展商店和扩展设置页面",
     )
     ENVIRONMENT_FIELD_DISPLAY_LIMIT_LABELS = ("环境列表字段权限", "环境字段显示限制")
-    ENVIRONMENT_FIELD_DISPLAY_LIMIT_DIALOG_TITLES = ("列表字段", "列表字段设置")
+    ENVIRONMENT_FIELD_DISPLAY_LIMIT_DIALOG_TITLES = ("环境列表字段权限", "列表字段", "列表字段设置")
     GOOGLE_EXTENSION_SHORTCUT_LABELS = ("Chrome 应用商店", "谷歌应用商店")
     SNAPSHOT_SIMPLE_CHECKBOXES = (
         "禁止查看网站密码",
@@ -62,6 +62,11 @@ class GlobalSettingsPage(BasePage):
         "环境分组": ("环境分组", "分组"),
         "备注": ("备注",),
         "标签": ("标签",),
+        "绑定账号": ("绑定账号",),
+        "自定义编号": ("自定义编号",),
+        "最近打开时间": ("最近打开时间",),
+        "创建时间": ("创建时间",),
+        "环境状态": ("环境状态",),
         "升序": ("升序",),
         "降序": ("降序",),
     }
@@ -1194,8 +1199,9 @@ class GlobalSettingsPage(BasePage):
             raise ValueError("environment field display limit requires at least one field")
 
         self._wait_for_environment_field_display_limit()
+        expected_canonical_fields = [self._canonical_environment_field(item) for item in clean_fields]
         current_state = self.environment_field_display_limit_state()
-        if bool(current_state.get("enabled")) and set(current_state.get("fields", [])) == set(clean_fields):
+        if bool(current_state.get("enabled")) and list(current_state.get("fields", [])) == expected_canonical_fields:
             self._log_noop_skip("global_settings.configure_environment_field_display_limit")
             return
 
@@ -2817,15 +2823,40 @@ class GlobalSettingsPage(BasePage):
     def _open_environment_field_display_limit_dialog(self) -> None:
         self.cdp.click_element_by_script(self._environment_field_display_limit_edit_button_script())
         self._wait_environment_field_display_limit_dialog_visible()
+        self._ensure_environment_field_display_limit_dialog_list_tab()
+
+    def _ensure_environment_field_display_limit_dialog_list_tab(self) -> None:
+        if self.cdp.evaluate(self._environment_field_display_limit_dialog_list_tab_ready_script()):
+            return
+        self.cdp.click_element_by_script(self._environment_field_display_limit_dialog_list_tab_button_script())
+        deadline = time.time() + config_timeout_seconds(self.config, "page_seconds", 10)
+        while time.time() < deadline:
+            if self.cdp.evaluate(self._environment_field_display_limit_dialog_list_tab_ready_script()):
+                return
+            time.sleep(0.2)
+        raise TimeoutError("环境列表字段权限弹窗未成功切换到“列表字段”页签")
 
     def _select_environment_field_display_limit_fields(self, field_names: list[str]) -> None:
-        self.cdp.click_element_by_script(self._environment_field_display_limit_dialog_checkbox_script("全选"))
-        self._wait_environment_field_display_limit_all_checkbox_checked(True)
+        states = self.cdp.evaluate(self._environment_field_display_limit_dialog_checkbox_states_script())
+        selectable_states = {
+            str(key): bool(value)
+            for key, value in (states.items() if isinstance(states, dict) else ())
+            if str(key) != "全选"
+        }
+        if not selectable_states or not all(selectable_states.values()):
+            self.cdp.click_element_by_script(self._environment_field_display_limit_dialog_checkbox_script("全选"))
+            self._wait_environment_field_display_limit_all_checkbox_checked(True)
         self.cdp.click_element_by_script(self._environment_field_display_limit_dialog_checkbox_script("全选"))
         self._wait_environment_field_display_limit_all_checkbox_checked(False)
 
         for field_name in field_names:
-            self.cdp.click_element_by_script(self._environment_field_display_limit_dialog_checkbox_script(field_name))
+            current_checked = self.cdp.evaluate(
+                self._environment_field_display_limit_dialog_checkbox_checked_script(field_name)
+            )
+            if current_checked is not True:
+                self.cdp.click_element_by_script(
+                    self._environment_field_display_limit_dialog_checkbox_script(field_name)
+                )
             self._wait_environment_field_display_limit_dialog_checkbox_checked(field_name, True)
 
         self.cdp.click_element_by_script(self._active_dialog_button_script("确定"))
@@ -2889,8 +2920,11 @@ class GlobalSettingsPage(BasePage):
     def _environment_field_display_limit_current_fields(self) -> list[str]:
         text = str(self.cdp.evaluate(self._environment_field_display_limit_text_script()) or "")
         fields: list[str] = []
-        for candidate in re.split(r"[>、,，\\s]+", text):
-            field = self._canonical_environment_field(candidate)
+        for candidate in re.split(r"\s*>\s*|[、,，]+", text):
+            token = str(candidate or "").strip()
+            if not token:
+                continue
+            field = self._canonical_environment_field(token)
             if field in self._ENVIRONMENT_FIELD_ALIASES and field not in {"升序", "降序"} and field not in fields:
                 fields.append(field)
         return fields
@@ -5066,9 +5100,37 @@ class GlobalSettingsPage(BasePage):
                     && rect.height > 0;
             };
             const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
-            const candidates = Array.from(root.querySelectorAll(__CLICKABLE_TEXT_SELECTOR__))
+            const isEditClickable = (el) => visible(el) && clean(el.innerText || el.textContent) === "编辑";
+            const labelCandidates = Array.from(root.querySelectorAll("span, div, label"))
                 .filter(visible)
-                .filter((el) => clean(el.innerText || el.textContent) === "编辑");
+                .filter((el) => /^列表字段[：:]?$/.test(clean(el.innerText || el.textContent)));
+            for (const labelEl of labelCandidates) {
+                let row = labelEl.parentElement;
+                while (row && row !== root) {
+                    const rowText = clean(row.innerText || row.textContent);
+                    if (rowText.includes("搜索与筛选")) break;
+                    const rowButtons = Array.from(row.querySelectorAll("button")).filter(isEditClickable);
+                    if (rowButtons.length > 0) {
+                        rowButtons[0].scrollIntoView({ block: "center", inline: "center" });
+                        return rowButtons[0];
+                    }
+                    const rowClickables = Array.from(row.querySelectorAll(__CLICKABLE_TEXT_SELECTOR__))
+                        .filter(isEditClickable);
+                    if (rowClickables.length > 0) {
+                        const target = rowClickables[rowClickables.length - 1];
+                        target.scrollIntoView({ block: "center", inline: "center" });
+                        return target;
+                    }
+                    row = row.parentElement;
+                }
+            }
+            const buttons = Array.from(root.querySelectorAll("button")).filter(isEditClickable);
+            if (buttons.length > 0) {
+                buttons[0].scrollIntoView({ block: "center", inline: "center" });
+                return buttons[0];
+            }
+            const candidates = Array.from(root.querySelectorAll(__CLICKABLE_TEXT_SELECTOR__))
+                .filter(isEditClickable);
             const button = candidates[candidates.length - 1] || null;
             if (!button) return null;
             button.scrollIntoView({ block: "center", inline: "center" });
@@ -5083,9 +5145,93 @@ class GlobalSettingsPage(BasePage):
         return """
         () => {
             const root = __ENVIRONMENT_FIELD_DISPLAY_LIMIT_ROOT__();
-            return root ? String(root.innerText || root.textContent || "") : "";
+            if (!root) return "";
+            const visible = (el) => {
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== "none"
+                    && style.visibility !== "hidden"
+                    && rect.width > 0
+                    && rect.height > 0;
+            };
+            const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+            const labelCandidates = Array.from(root.querySelectorAll("span, div, label"))
+                .filter(visible)
+                .filter((el) => /^列表字段[：:]?$/.test(clean(el.innerText || el.textContent)));
+            for (const labelEl of labelCandidates) {
+                const row = labelEl.parentElement;
+                if (!row) continue;
+                const rowText = clean(row.innerText || row.textContent);
+                if (rowText.includes("搜索与筛选")) continue;
+                const siblingValues = Array.from(row.children)
+                    .filter((child) => child !== labelEl && visible(child) && child.tagName !== "BUTTON")
+                    .map((child) => clean(child.innerText || child.textContent))
+                    .filter((text) => text && text !== "编辑" && !/^列表字段[：:]?$/.test(text));
+                if (siblingValues.length > 0) {
+                    return siblingValues.join(" ");
+                }
+                const stripped = rowText
+                    .replace(/^列表字段[：:]?\\s*/, "")
+                    .replace(/\\s*编辑$/, "")
+                    .trim();
+                if (stripped) return stripped;
+            }
+            return String(root.innerText || root.textContent || "");
         }
         """.replace("__ENVIRONMENT_FIELD_DISPLAY_LIMIT_ROOT__", self._environment_field_display_limit_root_function())
+
+    def _environment_field_display_limit_dialog_list_tab_ready_script(self) -> str:
+        return """
+        () => {
+            const dialog = __ENVIRONMENT_FIELD_DISPLAY_LIMIT_DIALOG__();
+            if (!dialog) return false;
+            const visible = (el) => {
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== "none"
+                    && style.visibility !== "hidden"
+                    && rect.width > 0
+                    && rect.height > 0;
+            };
+            const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+            const dialogText = clean(dialog.innerText || dialog.textContent);
+            if (dialogText.includes("设置成员可见的搜索与筛选条件")) return false;
+            if (dialogText.includes("字段显示和排序")) return true;
+            return Array.from(dialog.querySelectorAll(__CHECKBOX_SELECTOR__))
+                .filter(visible)
+                .some((item) => ["序号", "环境序号", "名称", "环境名称"].includes(clean(item.innerText || item.textContent)));
+        }
+        """.replace(
+            "__ENVIRONMENT_FIELD_DISPLAY_LIMIT_DIALOG__",
+            self._environment_field_display_limit_dialog_function(),
+        ).replace(
+            "__CHECKBOX_SELECTOR__",
+            repr(self.locator("checkbox")),
+        )
+
+    def _environment_field_display_limit_dialog_list_tab_button_script(self) -> str:
+        return """
+        () => {
+            const dialog = __ENVIRONMENT_FIELD_DISPLAY_LIMIT_DIALOG__();
+            if (!dialog) return null;
+            const visible = (el) => {
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== "none"
+                    && style.visibility !== "hidden"
+                    && rect.width > 0
+                    && rect.height > 0;
+            };
+            const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+            const candidates = Array.from(dialog.querySelectorAll("button, [role='tab'], .el-tabs__item, div, span"))
+                .filter(visible)
+                .filter((el) => /^列表字段(\\s*\\d+\\s*\\/\\s*\\d+)?$/.test(clean(el.innerText || el.textContent)));
+            return candidates[0] || null;
+        }
+        """.replace(
+            "__ENVIRONMENT_FIELD_DISPLAY_LIMIT_DIALOG__",
+            self._environment_field_display_limit_dialog_function(),
+        )
 
     def _environment_field_display_limit_dialog_visible_script(self) -> str:
         return """
@@ -5121,10 +5267,18 @@ class GlobalSettingsPage(BasePage):
                     "环境分组": ["环境分组", "分组"],
                     "备注": ["备注"],
                     "标签": ["标签"],
+                    "绑定账号": ["绑定账号"],
+                    "自定义编号": ["自定义编号"],
+                    "最近打开时间": ["最近打开时间"],
+                    "创建时间": ["创建时间"],
+                    "环境状态": ["环境状态"],
                     "全选": ["全选"],
                 }};
                 for (const [canonical, values] of Object.entries(aliases)) {{
-                    if (values.some((item) => text === item || text.includes(item))) return canonical;
+                    if (values.some((item) => text === item)) return canonical;
+                }}
+                for (const [canonical, values] of Object.entries(aliases)) {{
+                    if (values.some((item) => text.includes(item))) return canonical;
                 }}
                 return text;
             }};
@@ -5167,10 +5321,18 @@ class GlobalSettingsPage(BasePage):
                     "环境分组": ["环境分组", "分组"],
                     "备注": ["备注"],
                     "标签": ["标签"],
+                    "绑定账号": ["绑定账号"],
+                    "自定义编号": ["自定义编号"],
+                    "最近打开时间": ["最近打开时间"],
+                    "创建时间": ["创建时间"],
+                    "环境状态": ["环境状态"],
                     "全选": ["全选"],
                 }};
                 for (const [canonical, values] of Object.entries(aliases)) {{
-                    if (values.some((item) => text === item || text.includes(item))) return canonical;
+                    if (values.some((item) => text === item)) return canonical;
+                }}
+                for (const [canonical, values] of Object.entries(aliases)) {{
+                    if (values.some((item) => text.includes(item))) return canonical;
                 }}
                 return text;
             }};
